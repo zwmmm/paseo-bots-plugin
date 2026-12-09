@@ -5,6 +5,12 @@
   },
   "name": "Paseo Bots",
   "description": "Personal bots with native chat, memory, private Skills, schedules, and event tasks.",
+  "translations": {
+    "ko": {
+      "name": "Paseo Bots",
+      "description": "메모리, 전용 스킬, MCP, 스케줄, 이메일 및 이벤트 작업을 지원하는 개인 봇입니다."
+    }
+  },
   "icon": "assets/icon.png",
   "build": [
     [
