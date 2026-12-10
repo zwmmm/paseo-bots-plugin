@@ -6,12 +6,12 @@ const edge = 8;
 const gap = 4;
 
 function place(anchor: { x: number; y: number; width: number; height: number },
-  viewportWidth: number, viewportHeight: number, desiredHeight: number) {
+  viewportWidth: number, viewportHeight: number, desiredHeight: number, minWidth = 0) {
   const below = viewportHeight - anchor.y - anchor.height - gap - edge;
   const above = anchor.y - gap - edge;
   const flip = below < desiredHeight && above > below;
   const height = Math.max(0, Math.min(desiredHeight, flip ? above : below));
-  const width = Math.min(anchor.width, viewportWidth - edge * 2);
+  const width = Math.min(Math.max(anchor.width, minWidth), viewportWidth - edge * 2);
   return {
     width, height,
     left: Math.max(edge, Math.min(anchor.x, viewportWidth - width - edge)),
@@ -25,6 +25,7 @@ type PopupProps = {
   label: string;
   theme: Theme;
   desiredHeight: number;
+  minWidth?: number;
   onClose(): void;
   children: ReactNode;
 };
@@ -33,7 +34,7 @@ export function SelectPopup(props: PopupProps) {
   return Platform.OS === "web" ? <WebPopup {...props} /> : <NativePopup {...props} />;
 }
 
-function WebPopup({ anchor, id, label, theme, desiredHeight, onClose, children }: PopupProps) {
+function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, onClose, children }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const modalDismiss = useContext(ModalDismiss);
@@ -46,7 +47,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, onClose, children }
     const doc = panel.ownerDocument;
     const win = doc.defaultView!;
     function reposition() {
-      const position = place(trigger.getBoundingClientRect(), doc.documentElement.clientWidth, win.innerHeight, desiredHeight);
+      const position = place(trigger.getBoundingClientRect(), doc.documentElement.clientWidth, win.innerHeight, desiredHeight, minWidth);
       Object.assign(panel.style, {
         left: position.left + "px", top: position.top + "px", width: position.width + "px", maxHeight: position.height + "px",
       });
@@ -119,7 +120,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, onClose, children }
       win.removeEventListener("keydown", keyboard, true);
       panel.hidePopover();
     };
-  }, [anchor, desiredHeight, modalDismiss]);
+  }, [anchor, desiredHeight, minWidth, modalDismiss]);
 
   return <div ref={popup} id={id} popover="manual" role="listbox" aria-label={label} style={{
     position: "fixed", inset: "auto", margin: 0, padding: 0, boxSizing: "border-box", overflowY: "auto",
@@ -127,16 +128,16 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, onClose, children }
   }}>{children}</div>;
 }
 
-function NativePopup({ anchor, label, theme, desiredHeight, onClose, children }: PopupProps) {
+function NativePopup({ anchor, label, theme, desiredHeight, minWidth, onClose, children }: PopupProps) {
   const viewport = useWindowDimensions();
   const [position, setPosition] = useState<ReturnType<typeof place>>();
   useLayoutEffect(() => {
     let active = true;
     anchor.current?.measureInWindow((x, y, width, height) => {
-      if (active) setPosition(place({ x, y, width, height }, viewport.width, viewport.height, desiredHeight));
+      if (active) setPosition(place({ x, y, width, height }, viewport.width, viewport.height, desiredHeight, minWidth));
     });
     return () => { active = false; };
-  }, [anchor, viewport.width, viewport.height, desiredHeight]);
+  }, [anchor, viewport.width, viewport.height, desiredHeight, minWidth]);
   return position && <Modal transparent onRequestClose={onClose}>
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />

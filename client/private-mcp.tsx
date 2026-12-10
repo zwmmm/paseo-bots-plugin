@@ -209,9 +209,10 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
               setError(undefined);
             }} />
         </View>
-        {headerMode && headers.some(({ saved }) => saved) && <Muted theme={theme}>{t("mcpKeepSaved")}</Muted>}
-        {headerMode && headers.length > 0 && <View style={{ flexDirection: "row", gap: columnGap }}>
-          <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpHeaderName")}</ModalText></View>
+        {rows.some(({ saved }) => saved) && <Muted theme={theme}>{t("mcpKeepSaved")}</Muted>}
+        {rows.length > 0 && <View style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
+          <View style={rowField}><ModalText theme={theme} strong size="caption">{t(headerMode ? "mcpHeaderName" : "mcpEnvName")}</ModalText></View>
+          {!headerMode && <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpValueSource")}</ModalText></View>}
           <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpRowValue")}</ModalText></View>
           <View style={{ width: target }} />
         </View>}
@@ -221,23 +222,18 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
           <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} hideLabel value={row.value} code secure editable={!busy}
             placeholder={row.saved ? t("mcpSaved") : "Bearer …"} onChangeText={(value) => updateHeader(row.id, { value })} maxLength={8192} /></View>
           {removeRow(row)}
-        </View>) : env.map((row) => <View key={row.id} style={{ gap: 12 }}>
-          <View style={{ flexDirection: narrow ? "column" : "row", gap: columnGap }}>
-            <View style={narrow ? undefined : rowField}><Field theme={theme} label={t("mcpEnvName")} value={row.name} code editable={!busy}
-              placeholder="MCP_MODE" onChangeText={(name) => updateEnv(row.id, { name })} maxLength={128} /></View>
-            <View style={{ ...(narrow ? {} : rowField), gap: 8 }}>
-              <ModalText theme={theme} strong size="caption">{t("mcpValueSource")}</ModalText>
-              <AgentSelect theme={theme} field={{ key: String(row.id), label: t("mcpValueSource"), value: row.source, choices: sourceChoices, disabled: busy,
-                change: (source) => { if (source !== row.source) updateEnv(row.id, { source, value: "", saved: false }); } }} {...selectMenu(row.id)} />
-            </View>
+        </View>) : env.map((row) => <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
+          <View style={rowField}><Field theme={theme} label={t("mcpEnvName")} hideLabel value={row.name} code editable={!busy}
+            placeholder="MCP_MODE" onChangeText={(name) => updateEnv(row.id, { name })} maxLength={128} /></View>
+          <View style={rowField}>
+            <AgentSelect theme={theme} minPopupWidth={240} field={{ key: String(row.id), label: t("mcpValueSource"), value: row.source, choices: sourceChoices, disabled: busy,
+              change: (source) => { if (source !== row.source) updateEnv(row.id, { source, value: "", saved: false }); } }} {...selectMenu(row.id)} />
           </View>
-          <View style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
-            <View style={rowField}><Field theme={theme} label={t(row.source === "host" ? "mcpHostVariable" : "mcpRowValue")} value={row.value}
-              placeholder={row.source === "host" ? "MCP_API_KEY" : row.saved ? t("mcpKeepSaved") : undefined}
-              code secure={row.source === "secret"} editable={!busy} onChangeText={(value) => updateEnv(row.id, { value })}
-              maxLength={row.source === "host" ? 128 : 8192} /></View>
-            {removeRow(row)}
-          </View>
+          <View style={rowField}><Field theme={theme} label={t(row.source === "host" ? "mcpHostVariable" : "mcpRowValue")} hideLabel value={row.value}
+            placeholder={row.source === "host" ? "MCP_API_KEY" : row.saved ? t("mcpSaved") : undefined}
+            code secure={row.source === "secret"} editable={!busy} onChangeText={(value) => updateEnv(row.id, { value })}
+            maxLength={row.source === "host" ? 128 : 8192} /></View>
+          {removeRow(row)}
         </View>)}
       </View>
       {error && error !== connectionField && <Status theme={theme} text={t(error)} />}

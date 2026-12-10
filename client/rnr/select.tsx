@@ -50,11 +50,11 @@ export type SelectProps<Value extends string> = {
   theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string }[];
   onChange(value: Value): void; disabled?: boolean; expanded: boolean; onToggle(): void; onClose(): void;
   controlRef?: Ref<View>; descriptionId?: string; error?: string; fillHeight?: boolean;
-  displayValue?: string; placeholder?: string;
+  displayValue?: string; placeholder?: string; minPopupWidth?: number;
 };
 
 export function Select<Value extends string>({ theme, label, value, choices, onChange, disabled, expanded, onToggle, onClose,
-  controlRef, descriptionId, error, fillHeight, displayValue, placeholder,
+  controlRef, descriptionId, error, fillHeight, displayValue, placeholder, minPopupWidth,
 }: SelectProps<Value>) {
   const { target } = useUiMetrics();
   const anchor = useRef<View>(null);
@@ -90,7 +90,7 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
       style={{ ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: inactive ? 0.55 : 1 }}>
       {line(valueLabel, showingPlaceholder)}
     </SelectTrigger>
-    {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose}
+    {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose} minWidth={minPopupWidth}
       desiredHeight={Math.min(180, options.length * target + 2)}>
       <SelectViewport>
         {options.map((item) =>
