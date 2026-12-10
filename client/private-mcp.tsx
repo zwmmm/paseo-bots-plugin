@@ -1,19 +1,18 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { View } from "react-native";
+import { Switch, View } from "react-native";
 import type { z } from "zod";
 import { formatMcpCommand, type McpAccessInput, type McpServer, type McpSettingsChange, type McpSettingsEntry, type McpSettingsServer } from "../shared/private-mcp";
 import { AgentSelect } from "./bot-agent-settings";
 import { assistantErrorKey, useAssistantData, type AssistantData } from "./data";
 import type { privateMcpAuth } from "./private-mcp-timeline";
 import { Card } from "./rnr/card";
-import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, useUiMetrics, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, row, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 const transports = { http: "mcpHttp", stdio: "mcpStdio" } as const;
 const statusKeys = { pending: "mcpPending", applied: "mcpApplied", failed: "mcpReopenFailed", unsupported: "mcpUnsupported" } as const;
-const initial = { name: "", enabled: true, type: "http" as McpServer["connection"]["type"], url: "", commandLine: "" };
+const initial = { name: "", type: "http" as McpServer["connection"]["type"], url: "", commandLine: "" };
 const sources = { value: "mcpPlainValue", secret: "mcpSecretValue", host: "mcpHostEnvironment" } as const;
 type Row = { id: number; name: string; value: string; saved?: boolean };
 type EnvRow = Row & { source: keyof typeof sources };
@@ -73,8 +72,8 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
       value: row.source === "host" ? row.variable : row.source === "value" ? row.value : "", saved: row.source === "secret" })) : []);
     if (!item) setForm(initial);
     else {
-      const { name, enabled, connection } = item;
-      setForm({ ...initial, name, enabled, type: connection.type, ...(connection.type === "http"
+      const { name, connection } = item;
+      setForm({ ...initial, name, type: connection.type, ...(connection.type === "http"
         ? { url: connection.url } : { commandLine: formatMcpCommand(connection) }) });
     }
   }
@@ -106,7 +105,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     const saved = entry?.connection;
     const existingCommand = saved?.type === "stdio" && formatMcpCommand(saved) === form.commandLine ? saved : undefined;
     const server: McpSettingsServer = {
-      name: form.name, enabled: form.enabled,
+      name: form.name, enabled: entry?.enabled ?? true,
       connection: form.type === "http" ? { type: "http", url: form.url }
         : existingCommand ?? { type: "stdio", commandLine: form.commandLine },
     };
@@ -196,7 +195,6 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
           value={form.commandLine} placeholder="python3 -u server.py" onChangeText={(commandLine) => patch({ commandLine })}
           editable={!busy} code error={fieldError(connectionField)} />}
         {error !== connectionField && <Muted theme={theme}>{t(connectionField)}</Muted>}
-        <SettingsSwitch label={t("mcpEnabled")} value={form.enabled} disabled={busy} onValueChange={(enabled) => patch({ enabled })} />
       </View>
       <View style={{ gap: 12, padding: narrow ? 12 : groupPadding, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
         <View style={{ ...wrapRow, justifyContent: "space-between" }}>
@@ -251,11 +249,14 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
         <ModalText theme={theme} strong size="title">{t("mcpTitle")}</ModalText>{add}
       </View>
       <View style={{ gap: 8 }}>
-        {servers.map((server) => <View key={server.id} style={{ ...wrapRow, padding: 12, borderRadius: 8,
+        {servers.map((server) => <View key={server.id} style={{ ...row, padding: 12, borderRadius: 8,
           backgroundColor: theme.colors.surface1, borderWidth: 1, borderColor: theme.colors.border }}>
+          <Switch value={server.enabled} disabled={busy} accessibilityLabel={t("mcpToggleServer", { name: server.name })}
+            trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }}
+            onValueChange={(enabled) => void change({ action: "edit", id: server.id, version: server.version, patch: { enabled } })} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <ModalText theme={theme} strong>{server.name}</ModalText>
-            <Muted theme={theme}>{t(transports[server.connection.type])} · {t(server.enabled ? "mcpEnabled" : "mcpDisabled")}</Muted>
+            <Muted theme={theme}>{t(transports[server.connection.type])}</Muted>
           </View>
           <Button theme={theme} label={t("edit")} accessibleLabel={t("edit") + " " + server.name} quiet disabled={busy}
             onPress={() => open(server)} />
