@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
@@ -8,12 +8,34 @@ import { join } from "node:path";
 import test from "node:test";
 import { createStore } from "../server/store.ts";
 import { prepareMcpChange, mcpLaunchServers, mcpSettingsEntry, mcpSummary, matchesMcpScheduleRun, sanitizeMcpDiagnostic } from "../server/private-mcp.ts";
-import { mcpToolInput } from "../shared/private-mcp.ts";
+import { formatMcpCommand, mcpSettingsEntry as settingsEntrySchema, mcpToolInput } from "../shared/private-mcp.ts";
 import { startPrivateMcpHttp } from "../server/private-mcp-http.ts";
 import { createPrivateMcpStdio } from "../server/private-mcp-stdio.ts";
-import { mcpLaunchers } from "../server/private-mcp-launchers.ts";
+import { resolveMcpSettingsChange } from "../server/private-mcp-command.ts";
 
 const local = { name: "Reports", enabled: true, connection: { type: "http", url: "http://127.0.0.1:4321/mcp" } };
+
+test("command settings resolve arbitrary host executables and keep argument boundaries", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "bot-mcp-command-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const executable = process.platform === "win32" ? "python.exe" : "python";
+  if (process.platform === "win32") await writeFile(join(root, executable), "");
+  else {
+    await writeFile(join(root, "base-interpreter"), "", { mode: 0o700 });
+    await symlink("base-interpreter", join(root, executable));
+  }
+  const settings = (commandLine) => ({ action: "create", server: { ...local, connection: { type: "stdio", commandLine } } });
+  const resolved = await resolveMcpSettingsChange(settings('python -u "report server.py" "" "a&b"'), root);
+  assert.deepEqual(resolved.server.connection, { type: "stdio", command: join(root, executable),
+    args: ["-u", "report server.py", "", "a&b"] });
+  assert.deepEqual(prepareMcpChange({ revision: 0, servers: [] }, resolved, "id").after.connection, resolved.server.connection);
+  const saved = { type: "stdio", command: resolved.server.connection.command, args: ['a"b', "a'b", "", "C:\\Tool Path\\"] };
+  assert.deepEqual((await resolveMcpSettingsChange(settings(formatMcpCommand(saved)), root)).server.connection, saved);
+  const old = { ...resolved.server, id: "id", version: 1, access: { type: "stdio", env: [], preset: "node" } };
+  assert.deepEqual(settingsEntrySchema.parse(mcpSettingsEntry(old)).access, { type: "stdio", env: [] });
+  await assert.rejects(resolveMcpSettingsChange(settings('python "report.py'), root), /MCP_INVALID_ARGS/);
+  await assert.rejects(resolveMcpSettingsChange(settings('missing-runner report.py'), root), /MCP_INVALID_COMMAND/);
+});
 
 async function stdout(command, args, options) {
   const child = spawn(command, args, options);
@@ -124,23 +146,19 @@ test("stdio launcher forwards literal values and host references to the selected
   assert.deepEqual(await once(revoked, "close"), [1, null]);
 });
 
-test("npm launch presets use available host tools and npm run preserves stdout", { skip: process.platform === "win32" }, async (t) => {
+test("arbitrary command settings preserve the working directory and stdout", { skip: process.platform === "win32" }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "bot-mcp-npm-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { npm, npx, node } = await mcpLaunchers();
-  assert.ok(npm && npx && node);
   await writeFile(join(root, "package.json"), JSON.stringify({ scripts: { "mcp-fixture": "node server.cjs" } }));
   const fixture = '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ cwd: process.cwd() }));';
   await writeFile(join(root, "server.cjs"), fixture);
   const bin = join(root, "node_modules", ".bin");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "local-mcp-fixture"), fixture, { mode: 0o700 });
-  for (const [launcher, args] of [
-    [npm, ["run", "--silent", "mcp-fixture"]],
-    [npx, ["--no", "--offline", "local-mcp-fixture"]],
-    [node, [join(root, "server.cjs")]],
-  ]) {
-    const output = await stdout(launcher.command, [...launcher.prefix, ...args], { cwd: root });
+  for (const commandLine of ['npm run --silent mcp-fixture', 'npx --no --offline local-mcp-fixture', 'node server.cjs']) {
+    const resolved = await resolveMcpSettingsChange({ action: "create", server: { ...local, connection: { type: "stdio", commandLine } } });
+    const { command, args } = resolved.server.connection;
+    const output = await stdout(command, args, { cwd: root });
     assert.deepEqual(JSON.parse(output), { cwd: await realpath(root) });
   }
 });
@@ -240,6 +258,7 @@ test("MCP configuration rejects credential-bearing and unsupported connection va
     { type: "stdio", command: "/usr/bin/node", args: ["API_TOKEN=secret"] },
     { type: "stdio", command: "/usr/bin/node", args: ["--clientSecret=test"] },
     { type: "stdio", command: "/usr/bin/node", args: ["-u", "user:test"] },
+    { type: "stdio", command: "/usr/bin/curl", args: ["-u", "demo-secret"] },
     { type: "stdio", command: "/usr/bin/node", args: [], env: { TOKEN: "test" } },
   ]) {
     assert.throws(() => prepareMcpChange(state, { action: "create", server: { ...local, connection } }, "id"), /MCP_INVALID/);

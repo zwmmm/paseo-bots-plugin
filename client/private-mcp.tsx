@@ -4,19 +4,16 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
 import type { z } from "zod";
-import type { McpAccessInput, McpPreset, McpServer, McpSettingsChange, McpSettingsEntry } from "../shared/private-mcp";
+import { formatMcpCommand, type McpAccessInput, type McpServer, type McpSettingsChange, type McpSettingsEntry, type McpSettingsServer } from "../shared/private-mcp";
 import { AgentSelect } from "./bot-agent-settings";
 import { assistantErrorKey, useAssistantData, type AssistantData } from "./data";
 import type { privateMcpAuth } from "./private-mcp-timeline";
 import { Card } from "./rnr/card";
-import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 const transports = { http: "mcpHttp", stdio: "mcpStdio" } as const;
 const statusKeys = { pending: "mcpPending", applied: "mcpApplied", failed: "mcpReopenFailed", unsupported: "mcpUnsupported" } as const;
-const initial = { name: "", enabled: true, type: "http" as McpServer["connection"]["type"], url: "", command: "", args: "",
-  preset: "custom" as McpPreset | "custom" };
-const presets = { custom: "mcpCustom", npx: "mcpNpx", npm: "mcpNpm", node: "mcpNode" } as const;
-const presetArgs = { npx: ["--yes"], npm: ["run", "--silent"], node: [] };
+const initial = { name: "", enabled: true, type: "http" as McpServer["connection"]["type"], url: "", commandLine: "" };
 const sources = { value: "mcpPlainValue", secret: "mcpSecretValue", host: "mcpHostEnvironment" } as const;
 type Row = { id: number; name: string; value: string; saved?: boolean };
 type EnvRow = Row & { source: keyof typeof sources };
@@ -45,6 +42,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
   theme: Theme; data: AssistantData; id: string; hostId?: string; hasChat: boolean;
 }) {
   const { t } = data;
+  const { target } = useUiMetrics();
   const query = useQuery({
     queryKey: ["assistants", id, "mcp", hostId],
     queryFn: () => data.call({ op: "mcp", id, hostId, change: { action: "list" } }),
@@ -55,13 +53,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
   const [headers, setHeaders] = useState<Row[]>([]);
   const [env, setEnv] = useState<EnvRow[]>([]);
   const nextRow = useRef(0);
-  const launchers = useQuery({
-    queryKey: ["assistants", id, "mcp-launchers", hostId],
-    queryFn: () => data.call({ op: "mcp", id, hostId, change: { action: "launchers" } }),
-    enabled: entry !== undefined && form.type === "stdio",
-    retry: false,
-  });
-  const [error, setError] = useState<ReturnType<typeof assistantErrorKey> | "mcpPresetTarget">();
+  const [error, setError] = useState<ReturnType<typeof assistantErrorKey>>();
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [menu, setMenu] = useState<string | number>();
@@ -83,8 +75,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     else {
       const { name, enabled, connection } = item;
       setForm({ ...initial, name, enabled, type: connection.type, ...(connection.type === "http"
-        ? { url: connection.url } : { command: connection.command, args: connection.args.length ? JSON.stringify(connection.args) : "",
-          preset: access?.type === "stdio" ? access.preset ?? "custom" : "custom" }) });
+        ? { url: connection.url } : { commandLine: formatMcpCommand(connection) }) });
     }
   }
 
@@ -112,30 +103,14 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
   }
 
   function save() {
-    let args: string[] = [];
-    if (form.type === "stdio" && form.args.trim()) {
-      try {
-        const value: unknown = JSON.parse(form.args);
-        if (!Array.isArray(value) || value.some((arg) => typeof arg !== "string")) throw new Error();
-        args = value;
-      } catch {
-        setError("mcpArgsHint");
-        return;
-      }
-    }
-    if (form.type === "stdio" && form.preset !== "custom") {
-      const prefix = launchers.data?.mcpLaunchers?.[form.preset]?.prefix ?? [];
-      const targets = args.slice(prefix.length + (form.preset === "npm" ? 1 : 0));
-      if (!targets.some((arg) => arg.trim() && !arg.startsWith("-"))) {
-        setError("mcpPresetTarget");
-        return;
-      }
-    }
-    const server: McpServer = {
+    const saved = entry?.connection;
+    const existingCommand = saved?.type === "stdio" && formatMcpCommand(saved) === form.commandLine ? saved : undefined;
+    const server: McpSettingsServer = {
       name: form.name, enabled: form.enabled,
-      connection: form.type === "http" ? { type: "http", url: form.url } : { type: "stdio", command: form.command, args },
+      connection: form.type === "http" ? { type: "http", url: form.url }
+        : existingCommand ?? { type: "stdio", commandLine: form.commandLine },
     };
-    if (!server.name.trim() || (form.type === "http" ? !form.url.trim() : !form.command.trim())) {
+    if (!server.name.trim() || (form.type === "http" ? !form.url.trim() : !form.commandLine.trim())) {
       setError("mcpInvalid");
       return;
     }
@@ -143,8 +118,8 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     if (form.type === "http" && (headers.length || entry?.access)) {
       access = { type: "http", headers: headers.map(({ name, value, saved }) => ({ name: name.trim(),
         ...(value || !saved ? { value } : {}) })) };
-    } else if (form.type === "stdio" && (env.length || form.preset !== "custom" || entry?.access)) {
-      access = { type: "stdio", ...(form.preset === "custom" ? {} : { preset: form.preset }),
+    } else if (form.type === "stdio" && (!existingCommand || env.length || entry?.access)) {
+      access = { type: "stdio",
         env: env.map(({ name, source, value, saved }) => source === "host" ? { name: name.trim(), source, variable: value.trim() }
           : source === "secret" && saved && !value ? { name: name.trim(), source } : { name: name.trim(), source, value }) };
     }
@@ -172,12 +147,9 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     const choices = (["http", "stdio"] as const).map((value) => ({ value, label: t(transports[value]) }));
     const patch = (value: Partial<typeof form>) => { setForm((previous) => ({ ...previous, ...value })); setError(undefined); };
     const fieldError = (key: typeof error) => error && error === key ? t(error) : undefined;
-    const connectionField = form.type === "http" ? "mcpUrlHint" : "mcpCommandHint";
+    const connectionField = form.type === "http" ? "mcpUrlHint" : error === "mcpArgsHint" ? "mcpArgsHint" : "mcpCommandHint";
     const selectMenu = (key: string | number) => ({ expanded: menu === key,
       onToggle: () => setMenu((current) => current === key ? undefined : key), onClose: () => setMenu(undefined) });
-    const presetChoices = (Object.keys(presets) as (keyof typeof presets)[])
-      .filter((value) => value === "custom" || value === form.preset || launchers.data?.mcpLaunchers?.[value])
-      .map((value) => ({ value, label: t(presets[value]) }));
     const sourceChoices = (Object.keys(sources) as (keyof typeof sources)[]).map((value) => ({ value, label: t(sources[value]) }));
     const rowField = { flex: 1, minWidth: 0 };
     const headerMode = form.type === "http";
@@ -220,29 +192,10 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
         </View>
         {form.type === "http" ? <Field theme={theme} label={t("mcpUrl")} value={form.url}
           placeholder="https://example.com/mcp" onChangeText={(url) => patch({ url })} keyboardType="url"
-          editable={!busy} code error={fieldError("mcpUrlHint")} /> : <>
-          <View style={{ gap: 8 }}>
-            <ModalText theme={theme} strong size="caption">{t("mcpPreset")}</ModalText>
-            <AgentSelect theme={theme} field={{ key: "preset", label: t("mcpPreset"), value: form.preset, choices: presetChoices, disabled: busy,
-              change: (preset) => {
-                if (preset === form.preset) return;
-                if (preset === "custom") { patch({ preset }); return; }
-                const launcher = launchers.data?.mcpLaunchers?.[preset];
-                if (launcher) patch({ preset, command: launcher.command, args: JSON.stringify([...launcher.prefix, ...presetArgs[preset]]) });
-              } }} {...selectMenu("preset")} />
-            {launchers.isError && <View style={wrapRow}><Muted theme={theme}>{t("mcpPresetUnavailable")}</Muted>
-              <Button theme={theme} label={t("retry")} quiet disabled={busy} onPress={() => void launchers.refetch()} /></View>}
-          </View>
-          <Field theme={theme} label={t("mcpCommand")}
-          value={form.command} placeholder="/usr/local/bin/mcp-server" onChangeText={(command) => patch({ command })}
-          editable={!busy} code error={fieldError("mcpCommandHint")} /></>}
+          editable={!busy} code error={fieldError("mcpUrlHint")} /> : <Field theme={theme} label={t("mcpCommand")}
+          value={form.commandLine} placeholder="python3 -u server.py" onChangeText={(commandLine) => patch({ commandLine })}
+          editable={!busy} code error={fieldError(connectionField)} />}
         {error !== connectionField && <Muted theme={theme}>{t(connectionField)}</Muted>}
-        {form.type === "stdio" && <>
-          <Field theme={theme} label={t("mcpArgs")} value={form.args} placeholder={'["--mode", "read-only"]'}
-            onChangeText={(args) => patch({ args })} editable={!busy} code multiline error={fieldError("mcpArgsHint")} />
-          {error !== "mcpArgsHint" && <Muted theme={theme}>{t("mcpArgsHint")}</Muted>}
-          {form.preset === "npm" && <Muted theme={theme}>{t("mcpNpmCwd")}</Muted>}
-        </>}
         <SettingsSwitch label={t("mcpEnabled")} value={form.enabled} disabled={busy} onValueChange={(enabled) => patch({ enabled })} />
       </View>
       <View style={{ gap: 12, padding: narrow ? 12 : groupPadding, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
@@ -257,10 +210,15 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
             }} />
         </View>
         {headerMode && headers.some(({ saved }) => saved) && <Muted theme={theme}>{t("mcpKeepSaved")}</Muted>}
+        {headerMode && headers.length > 0 && <View style={{ flexDirection: "row", gap: columnGap }}>
+          <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpHeaderName")}</ModalText></View>
+          <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpRowValue")}</ModalText></View>
+          <View style={{ width: target }} />
+        </View>}
         {headerMode ? headers.map((row) => <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
-          <View style={rowField}><Field theme={theme} label={t("mcpHeaderName")} value={row.name} code editable={!busy}
+          <View style={rowField}><Field theme={theme} label={t("mcpHeaderName")} hideLabel value={row.name} code editable={!busy}
             placeholder="Authorization" onChangeText={(name) => updateHeader(row.id, { name })} maxLength={128} /></View>
-          <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} value={row.value} code secure editable={!busy}
+          <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} hideLabel value={row.value} code secure editable={!busy}
             placeholder={row.saved ? t("mcpSaved") : "Bearer …"} onChangeText={(value) => updateHeader(row.id, { value })} maxLength={8192} /></View>
           {removeRow(row)}
         </View>) : env.map((row) => <View key={row.id} style={{ gap: 12 }}>
@@ -282,7 +240,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
           </View>
         </View>)}
       </View>
-      {error && error !== connectionField && error !== "mcpArgsHint" && <Status theme={theme} text={t(error)} />}
+      {error && error !== connectionField && <Status theme={theme} text={t(error)} />}
       <ActionBar leading={entry && <Button theme={theme} label={t("remove")} danger quiet disabled={busy}
         onPress={() => { setError(undefined); setDeleting(true); }} />}>
         <Button theme={theme} label={t("cancel")} outline disabled={busy} onPress={() => { clearForm(); setError(undefined); }} />

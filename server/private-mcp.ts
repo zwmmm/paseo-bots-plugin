@@ -4,7 +4,7 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { proxyEnvName } from "./http-proxy.ts";
 import { mcpServer, type McpAccess, type McpAccessInput, type McpConfig, type McpEntry, type McpServer,
-  type McpSettingsChange, type McpSettingsEntry, type StoredMcpEntry } from "../shared/private-mcp.ts";
+  type McpResolvedChange, type McpSettingsEntry, type StoredMcpEntry } from "../shared/private-mcp.ts";
 
 function credentialArgument(arg: string) {
   const key = arg.trim().split(/[=:\s]/u, 1)[0].replace(/([a-z])([A-Z])/g, "$1-$2");
@@ -29,9 +29,11 @@ function validate(input: unknown) {
     const absolute = process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(connection.command) && win32.isAbsolute(connection.command)
       : posix.isAbsolute(connection.command);
     if (!absolute || control.test(connection.command)) throw new Error("MCP_INVALID_COMMAND");
+    const executable = (process.platform === "win32" ? win32 : posix).basename(connection.command);
+    const python = /^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(executable);
     if (connection.args.some((arg) => {
       const url = URL.parse(arg);
-      return control.test(arg) || credentialArgument(arg) || /(?:^|\s)[A-Z_][A-Z0-9_]*=/u.test(arg) ||
+      return control.test(arg) || (!(python && arg === "-u") && credentialArgument(arg)) || /(?:^|\s)[A-Z_][A-Z0-9_]*=/u.test(arg) ||
         Boolean(url && (url.username || url.password || [...url.searchParams.keys()].some((key) => credentialArgument(key))));
     })) throw new Error("MCP_INVALID_ARGS");
   }
@@ -84,10 +86,10 @@ function prepareAccess(connection: McpServer["connection"], input: McpAccessInpu
     if (value === undefined || value.includes("\0") || (row.source === "secret" && !value.length)) invalidAccess();
     return { name, source: row.source, value };
   });
-  return env.length || input.preset ? { type: "stdio", env, ...(input.preset ? { preset: input.preset } : {}) } : undefined;
+  return { type: "stdio", env };
 }
 
-export function prepareMcpChange(config: McpConfig, change: McpSettingsChange, createId?: string) {
+export function prepareMcpChange(config: McpConfig, change: McpResolvedChange, createId?: string) {
   const before = change.action === "create" ? undefined : config.servers.find(({ id }) => id === change.id);
   if (change.action !== "create") {
     if (!before) throw new Error("MCP_NOT_FOUND");
@@ -117,7 +119,7 @@ export function mcpReviewEntry({ access: _access, ...entry }: StoredMcpEntry): M
 export function mcpSettingsEntry({ access, ...entry }: StoredMcpEntry): McpSettingsEntry {
   if (!access) return entry;
   return { ...entry, access: access.type === "http" ? { type: "http", headers: access.headers.map(({ name }) => name) }
-    : { ...access, env: access.env.map((row) => row.source === "secret" ? { name: row.name, source: row.source } : row) } };
+    : { type: "stdio", env: access.env.map((row) => row.source === "secret" ? { name: row.name, source: row.source } : row) } };
 }
 
 export function mcpSummary({ id, name, enabled, version, connection }: McpEntry) {
