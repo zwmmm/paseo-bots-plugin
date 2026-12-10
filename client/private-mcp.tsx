@@ -86,13 +86,18 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     setMenu(undefined);
   }
 
-  async function change(change: McpSettingsChange | { action: "reopen" }) {
+  async function change(change: McpSettingsChange | { action: "reopen" }, keepEditor = false) {
     setBusy(true);
     setError(undefined);
     try {
-      await data.call({ op: "mcp", id, hostId, change });
-      clearForm();
-      setDeleting(false);
+      const result = await data.call({ op: "mcp", id, hostId, change });
+      if (keepEditor && change.action === "edit") {
+        const saved = result.mcpServers?.find((server) => server.id === change.id);
+        if (saved) setEntry(saved);
+      } else {
+        clearForm();
+        setDeleting(false);
+      }
     } catch (error) {
       setError(assistantErrorKey(error instanceof Error ? error.message : ""));
     } finally {
@@ -168,7 +173,13 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
       setError(undefined);
     }
     return <View style={{ gap: 16 }}>
-      <ModalText theme={theme} strong size="title">{t(entry ? "mcpEdit" : "mcpAdd")}</ModalText>
+      <View style={row}>
+        <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} strong size="title">{t(entry ? "mcpEdit" : "mcpAdd")}</ModalText></View>
+        {entry && <Switch value={entry.enabled} disabled={busy} accessibilityLabel={t("mcpToggleServer", { name: entry.name })}
+          trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }}
+          thumbColor={entry.enabled ? theme.colors.accentForeground : theme.colors.foregroundMuted}
+          onValueChange={(enabled) => void change({ action: "edit", id: entry.id, version: entry.version, patch: { enabled } }, true)} />}
+      </View>
       <View onLayout={({ nativeEvent }) => setFormWidth(nativeEvent.layout.width)}
         style={{ gap: 12, padding: narrow ? 12 : groupPadding, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
         <View aria-hidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
@@ -251,9 +262,6 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
       <View style={{ gap: 8 }}>
         {servers.map((server) => <View key={server.id} style={{ ...row, padding: 12, borderRadius: 8,
           backgroundColor: theme.colors.surface1, borderWidth: 1, borderColor: theme.colors.border }}>
-          <Switch value={server.enabled} disabled={busy} accessibilityLabel={t("mcpToggleServer", { name: server.name })}
-            trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }}
-            onValueChange={(enabled) => void change({ action: "edit", id: server.id, version: server.version, patch: { enabled } })} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <ModalText theme={theme} strong>{server.name}</ModalText>
             <Muted theme={theme}>{t(transports[server.connection.type])}</Muted>
