@@ -18,6 +18,8 @@ import { BOT_DELEGATION_ATTACHMENT, botDelegationSearch, DELEGATION_STARTED_KIND
 import { CompactDelegationComposer, DelegationComposerItem, DelegationStarted } from "./client/delegation";
 import { delegationTimeline } from "./client/delegation-timeline";
 import { registerBotShortcuts } from "./client/bot-shortcuts";
+import { PrivateMcpAuthNotice } from "./client/private-mcp";
+import { privateMcpAuth, privateMcpAuthKind, privateMcpTimeline } from "./client/private-mcp-timeline";
 
 function OpenChat({ navigation, params }: PluginScreenProps) {
   // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
@@ -95,5 +97,8 @@ export default function contribute(client: PluginClientContext) {
   });
   const removeDelegationTimeline = client.addTimelineTransformer?.(delegationTimeline);
   const removeMailTimeline = client.addTimelineTransformer?.(mailConnectionTimeline);
-  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  const removeMcpTimeline = client.addTimelineTransformer?.(privateMcpTimeline);
+  const removeMcpAuth = client.addTimelineRenderer({ kind: privateMcpAuthKind, version: 1, schema: privateMcpAuth,
+    Component: (props) => <QueryClientProvider client={cache}><PrivateMcpAuthNotice {...props} /></QueryClientProvider> });
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

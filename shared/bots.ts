@@ -1,6 +1,6 @@
 import { agentProfileRef } from "./agent-selection.ts";
 import { HOST_MAIL_SCOPE, mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
-import { mcpChange, mcpEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
+import { mcpSettingsChange, mcpSettingsEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 import { eventConnection, eventTask as eventTriggerTask, eventTaskMutations, eventTaskReview } from "./event-tasks.ts";
@@ -273,7 +273,8 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("get"), id: botId, hostId: id.optional() }),
     z.object({ op: z.literal("delete"), id: botId, hostId: id.optional() }),
     z.object({ op: z.literal("mcp"), id: botId, hostId: id.optional(),
-      change: z.union([z.strictObject({ action: z.enum(["list", "reopen"]) }), mcpChange]) }),
+      change: z.union([z.strictObject({ action: z.enum(["list", "reopen"]) }),
+        z.strictObject({ action: z.literal("auth-notice"), agentId: id, serverIds: z.array(z.uuid()).nonempty() }), mcpSettingsChange]) }),
     z.object({ op: z.literal("open"), id: botId, hostId: id.optional() }),
     z.object({ op: z.literal("viewed"), id: botId, agentId: id, resultId: id, hostId: id.optional() }),
     z.object({ op: z.literal("memory"), id: botId, change: memoryAction, hostId: id.optional() }),
@@ -288,7 +289,8 @@ export const assistantRpc = defineRpc({
   output: z.object({
     agentOptions: agentOptions.optional(), bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     skills: z.array(skill).optional(), tasks: z.array(task).optional(), error: z.string().optional(),
-    mcpServers: z.array(mcpEntry).optional(), mcpStatus: mcpStatus.optional(),
+    mcpServers: z.array(mcpSettingsEntry).optional(), mcpStatus: mcpStatus.optional(),
+    mcpNoticeNames: z.array(z.string()).optional(),
     mail: mailResponse.optional(), mailDraft: mailDraftResponse.optional(),
     eventTriggers: z.array(eventTriggerTask).optional(), savedEventTask: eventTriggerTask.optional(), eventConnection: eventConnection.optional(),
     hubEventsSupported: z.literal(true).optional(), eventTasks: z.array(eventTask).optional(), hubReview: hubBindingPreview.extend({ id }).optional(),

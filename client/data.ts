@@ -148,6 +148,9 @@ export function assistantErrorKey(code: string) {
     case "MCP_INVALID_URL": return "mcpUrlHint";
     case "MCP_INVALID_COMMAND": return "mcpCommandHint";
     case "MCP_INVALID_ARGS": return "mcpArgsHint";
+    case "MCP_INVALID_ACCESS": return "mcpInvalidAccess";
+    case "MCP_HOST_ENV_MISSING": return "mcpHostEnvMissing";
+    case "MCP_LOOPBACK_PROXY": return "mcpLoopbackProxy";
     case "MCP_CONFLICT": return "mcpConflict";
     case "MCP_CWD_UNVERIFIED": return "mcpUnverifiedChat";
     case "MCP_OPEN_FAILED": return "mcpOpenFailed";

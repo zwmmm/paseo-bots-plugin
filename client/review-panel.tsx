@@ -1,4 +1,4 @@
-import type { McpEntry, McpReview } from "../shared/private-mcp";
+import { formatMcpCommand, type McpEntry, type McpReview } from "../shared/private-mcp";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AccessibilityInfo, Platform, Pressable, ScrollView, Switch, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
@@ -193,15 +193,14 @@ function McpReviewContent({ draft, theme, t }: { draft: McpReview; theme: Theme;
   const connectionKey = server.connection.type === "http" ? "mcpUrl" : "mcpCommand";
   const { foregroundMuted, foreground, surface2 } = theme.colors;
   const transport = (entry: McpEntry) => t(entry.connection.type === "http" ? "mcpHttp" : "mcpStdio");
-  const value = (entry: McpEntry | undefined, key: "name" | "mcpTransport" | "mcpEnabled" | "mcpUrl" | "mcpCommand" | "mcpArgs") => {
+  const value = (entry: McpEntry | undefined, key: "name" | "mcpTransport" | "mcpEnabled" | "mcpUrl" | "mcpCommand") => {
     if (!entry) return;
     switch (key) {
       case "name": return entry.name;
       case "mcpTransport": return transport(entry);
       case "mcpEnabled": return t(entry.enabled ? "mcpEnabled" : "mcpDisabled");
       case "mcpUrl": return entry.connection.type === "http" ? entry.connection.url : undefined;
-      case "mcpCommand": return entry.connection.type === "stdio" ? entry.connection.command : undefined;
-      case "mcpArgs": return entry.connection.type === "stdio" ? JSON.stringify(entry.connection.args) : undefined;
+      case "mcpCommand": return entry.connection.type === "stdio" ? formatMcpCommand(entry.connection) : undefined;
     }
   };
   return <View style={{ gap: 12, borderRadius: 8, backgroundColor: surface2, padding: 16 }}>
@@ -210,9 +209,9 @@ function McpReviewContent({ draft, theme, t }: { draft: McpReview; theme: Theme;
       <ModalText theme={theme} color={readableMuted(foregroundMuted, foreground, surface2)} size="caption">{transport(server)}</ModalText>
     </View>
     {action === "edit" ? <FieldDiffs theme={theme}
-      fields={(["name", "mcpTransport", "mcpUrl", "mcpCommand", "mcpArgs", "mcpEnabled"] as const)
+      fields={(["name", "mcpTransport", "mcpUrl", "mcpCommand", "mcpEnabled"] as const)
         .map((key) => [t(key), value(before, key), value(after, key)] as const)} />
-      : (action === "delete" ? [connectionKey] as const : ["mcpUrl", "mcpCommand", "mcpArgs", "mcpEnabled"] as const)
+      : (action === "delete" ? [connectionKey] as const : ["mcpUrl", "mcpCommand", "mcpEnabled"] as const)
         .map((key) => {
           const connection = value(server, key);
           return connection !== undefined && <EventReadField key={key} theme={theme} label={t(key)}>

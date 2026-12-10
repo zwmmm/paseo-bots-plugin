@@ -56,7 +56,7 @@ export function AssistantSettings({ theme, id, live, onClose, onSuspend, hostId,
       </Pressable>)}
     </View>}
     {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose, hostId }} {...hostOptions} bot={details.data?.bot} />
-      : id && (tab === "mcp" ? <McpSettings {...{ theme, id, data, hostId }} hasChat={Boolean(details.data?.bot?.agentId)} />
+      : id && (tab === "mcp" ? <McpSettings key={`${hostId ?? "local"}:${id}`} {...{ theme, id, data, hostId }} hasChat={Boolean(details.data?.bot?.agentId)} />
       : <Collection key={tab} {...{ theme, id, data, locale, tab, details, hostId, onSuspend }} />)}
   </View>;
 }
