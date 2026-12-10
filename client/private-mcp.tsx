@@ -1,11 +1,15 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { View } from "react-native";
+import type { z } from "zod";
 import type { McpAccessInput, McpPreset, McpServer, McpSettingsChange, McpSettingsEntry } from "../shared/private-mcp";
 import { AgentSelect } from "./bot-agent-settings";
-import { assistantErrorKey, type AssistantData } from "./data";
-import { ActionBar, Button, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, fieldPadding, wrapRow, type Theme } from "./ui";
+import { assistantErrorKey, useAssistantData, type AssistantData } from "./data";
+import type { privateMcpAuth } from "./private-mcp-timeline";
+import { Card } from "./rnr/card";
+import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, wrapRow, type Theme } from "./ui";
 
 const transports = { http: "mcpHttp", stdio: "mcpStdio" } as const;
 const statusKeys = { pending: "mcpPending", applied: "mcpApplied", failed: "mcpReopenFailed", unsupported: "mcpUnsupported" } as const;
@@ -19,6 +23,23 @@ type EnvRow = Row & { source: keyof typeof sources };
 const columnGap = 10;
 const groupPadding = 16;
 const selectChromeWidth = 2 * (fieldPadding + 1) + 8 + 13;
+
+export function PrivateMcpAuthNotice({ theme, layout, host, agentId, item: { data: { botId, serverIds } } }:
+  PluginTimelineItemProps<z.infer<typeof privateMcpAuth>>) {
+  const { t, call } = useAssistantData();
+  const { data } = useQuery({
+    queryKey: ["assistants", botId, "mcp-auth-notice", host.id, agentId, serverIds], retry: false,
+    queryFn: () => call({ op: "mcp", id: botId, hostId: host.id, change: { action: "auth-notice", agentId, serverIds } }),
+  });
+  const names = data?.mcpNoticeNames;
+  const title = names?.length === serverIds.length ? t("mcpAuthFailedNamed", { names: names.join(", ") }) : t("mcpAuthFailed");
+  return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
+    <Card style={{ padding: 12, gap: 6, borderRadius: 8, borderWidth: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border }}>
+      <CardTitle theme={theme} icon="TriangleAlert" tone={theme.colors.statusWarning}>{title}</CardTitle>
+      <Muted theme={theme}>{t("mcpAuthRepair")}</Muted>
+    </Card>
+  </UiMetrics>;
+}
 
 export function McpSettings({ theme, data, id, hostId, hasChat }: {
   theme: Theme; data: AssistantData; id: string; hostId?: string; hasChat: boolean;
@@ -235,13 +256,12 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
               setError(undefined);
             }} />
         </View>
+        {headerMode && headers.some(({ saved }) => saved) && <Muted theme={theme}>{t("mcpKeepSaved")}</Muted>}
         {headerMode ? headers.map((row) => <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
-          <View style={{ ...rowField, flexDirection: narrow ? "column" : "row", gap: columnGap }}>
-            <View style={narrow ? undefined : rowField}><Field theme={theme} label={t("mcpHeaderName")} value={row.name} code editable={!busy}
-              placeholder="Authorization" onChangeText={(name) => updateHeader(row.id, { name })} maxLength={128} /></View>
-            <View style={narrow ? undefined : rowField}><Field theme={theme} label={t("mcpRowValue")} value={row.value} code secure editable={!busy}
-              placeholder={row.saved ? t("mcpKeepSaved") : "Bearer …"} onChangeText={(value) => updateHeader(row.id, { value })} maxLength={8192} /></View>
-          </View>
+          <View style={rowField}><Field theme={theme} label={t("mcpHeaderName")} value={row.name} code editable={!busy}
+            placeholder="Authorization" onChangeText={(name) => updateHeader(row.id, { name })} maxLength={128} /></View>
+          <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} value={row.value} code secure editable={!busy}
+            placeholder={row.saved ? t("mcpSaved") : "Bearer …"} onChangeText={(value) => updateHeader(row.id, { value })} maxLength={8192} /></View>
           {removeRow(row)}
         </View>) : env.map((row) => <View key={row.id} style={{ gap: 12 }}>
           <View style={{ flexDirection: narrow ? "column" : "row", gap: columnGap }}>

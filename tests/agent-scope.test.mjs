@@ -270,6 +270,9 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     } }, { paseo });
     const protectedEntry = protectedServer.mcpServers.find(({ access }) => access);
     assert.deepEqual(protectedEntry.access, { type: "http", headers: ["X-Demo-Key"] });
+    const authNotice = (agentId) => rpc({ ...settings, change: { action: "auth-notice", agentId, serverIds: [protectedEntry.id] } }, { paseo });
+    assert.deepEqual(await authNotice(opened.agentId), { mcpNoticeNames: [server.name] });
+    assert.deepEqual(await authNotice("another-bot-chat"), {});
     for (const provider of ["pi", "claude", "future-provider"]) {
       const candidate = await tryOpen(opened.agentId, metadata, { provider });
       const [launch] = Object.values(candidate.mcpServers);

@@ -1402,7 +1402,7 @@ export default function contribute(server: PluginServerContext) {
               if (input.change.action !== "list" && input.change.action !== "preview") notify({ id: input.id, hostId: input.hostId, area: "skills" });
               break;
             case "mcp":
-              if (input.change.action !== "list") notify({ id: input.id, hostId: input.hostId, area: "mcp" });
+              if (input.change.action !== "list" && input.change.action !== "auth-notice") notify({ id: input.id, hostId: input.hostId, area: "mcp" });
               break;
             case "tasks":
               if (input.change.action !== "list" && input.change.action !== "list_hub_triggers") notify({ id: input.id, hostId: input.hostId, area: "tasks" });
@@ -1536,6 +1536,13 @@ export default function contribute(server: PluginServerContext) {
           case "mcp": {
             const { change } = input;
             if (change.action === "launchers") return { mcpLaunchers: await mcpLaunchers() };
+            if (change.action === "auth-notice") {
+              const agent = (await paseo.agents.ref(change.agentId).refresh().catch(() => undefined))?.agent;
+              if (!agent || (await mcpOwner(agent))?.bot.id !== bot.id) return {};
+              const { servers } = await store.readMcp(bot.id);
+              return { mcpNoticeNames: servers.filter(({ id, connection }) => connection.type === "http" && change.serverIds.includes(id))
+                .map(({ name }) => name) };
+            }
             if (change.action === "create" || change.action === "edit" || change.action === "delete") {
               await applyMcpChange(bot.id, change);
             } else if (change.action === "reopen") {
