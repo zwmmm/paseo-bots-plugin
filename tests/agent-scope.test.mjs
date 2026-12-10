@@ -159,7 +159,10 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));
   assert.ok(!opened.tools.some(({ name }) => name === "bot_memory"));
 
-  await t.test("private MCP requires a trusted chat binding and keeps approval changes scoped", async () => {
+  await t.test("private MCP requires a trusted chat binding and keeps approval changes scoped", async (t) => {
+    const oldNoProxy = process.env.no_proxy;
+    process.env.no_proxy = "127.0.0.1";
+    t.after(() => { if (oldNoProxy === undefined) delete process.env.no_proxy; else process.env.no_proxy = oldNoProxy; });
     const server = { name: "Scope example", enabled: true, connection: { type: "http", url: "http://127.0.0.1:8401/mcp" } };
     const settings = { id: "primary", op: "mcp" };
     assert.deepEqual((await rpc({ ...settings, change: { action: "list" } }, { paseo })).mcpServers, []);
@@ -261,6 +264,27 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal(direct.structuredContent.status, "saved");
     assert.equal((await use({ action: "delete", id: added.id, version: 3 })).text, "MCP_CONFLICT");
     delete approvalValues.approveMcpChanges;
+
+    const protectedServer = await rpc({ ...settings, change: { action: "create", server,
+      access: { type: "http", headers: [{ name: "X-Demo-Key", value: "scope-fixture-value" }] },
+    } }, { paseo });
+    const protectedEntry = protectedServer.mcpServers.find(({ access }) => access);
+    assert.deepEqual(protectedEntry.access, { type: "http", headers: ["X-Demo-Key"] });
+    for (const provider of ["pi", "claude", "future-provider"]) {
+      const candidate = await tryOpen(opened.agentId, metadata, { provider });
+      const [launch] = Object.values(candidate.mcpServers);
+      assert.equal(launch.type, "http");
+      assert.equal(new URL(launch.url).hostname, "127.0.0.1");
+      assert.equal(JSON.stringify(candidate).includes("scope-fixture-value"), false);
+      assert.deepEqual((await tryOpen("another-bot-chat", {}, { provider })).mcpServers, {});
+    }
+    const proposal = (await use({ action: "edit", id: protectedEntry.id, version: 1, patch: { enabled: false } })).structuredContent;
+    assert.equal(proposal.status, "pending_user_confirmation");
+    assert.equal(JSON.stringify(proposal).includes("scope-fixture-value"), false);
+    const applied = await confirm(proposal.draftId);
+    assert.equal(applied.error, undefined);
+    assert.equal(JSON.stringify(applied).includes("scope-fixture-value"), false);
+    await rpc({ ...settings, change: { action: "delete", id: protectedEntry.id, version: 2 } }, { paseo });
   });
 
   for (const isolated of [
