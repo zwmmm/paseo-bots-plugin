@@ -26,6 +26,7 @@ type PopupProps = {
   theme: Theme;
   desiredHeight: number;
   minWidth?: number;
+  menu?: boolean;
   onClose(): void;
   children: ReactNode;
 };
@@ -34,7 +35,7 @@ export function SelectPopup(props: PopupProps) {
   return Platform.OS === "web" ? <WebPopup {...props} /> : <NativePopup {...props} />;
 }
 
-function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, onClose, children }: PopupProps) {
+function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onClose, children }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const modalDismiss = useContext(ModalDismiss);
@@ -54,7 +55,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, onClose, 
     }
     reposition();
     panel.showPopover();
-    const options = () => Array.from(panel.querySelectorAll<HTMLElement>('[role="option"]'));
+    const options = () => Array.from(panel.querySelectorAll<HTMLElement>(menu ? '[role="menuitem"]' : '[role="option"]'));
     function focusOption(option?: HTMLElement) {
       if (!option) return;
       option.focus({ preventScroll: true });
@@ -74,7 +75,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, onClose, 
     }
     function dismissAndRestoreFocus() {
       close.current();
-      trigger.focus({ preventScroll: true });
+      (trigger.querySelector("button") ?? trigger).focus({ preventScroll: true });
     }
     // The host processes Escape first in a settings modal.
     if (modalDismiss) modalDismiss.current = dismissAndRestoreFocus;
@@ -120,9 +121,9 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, onClose, 
       win.removeEventListener("keydown", keyboard, true);
       panel.hidePopover();
     };
-  }, [anchor, desiredHeight, minWidth, modalDismiss]);
+  }, [anchor, desiredHeight, minWidth, menu, modalDismiss]);
 
-  return <div ref={popup} id={id} popover="manual" role="listbox" aria-label={label} style={{
+  return <div ref={popup} id={id} popover="manual" role={menu ? "menu" : "listbox"} aria-label={label} style={{
     position: "fixed", inset: "auto", margin: 0, padding: 0, boxSizing: "border-box", overflowY: "auto",
     overscrollBehavior: "contain", border: `1px solid ${theme.colors.border}`, borderRadius: 6, backgroundColor: theme.colors.surface0,
   }}>{children}</div>;

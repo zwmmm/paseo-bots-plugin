@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Image, Linking, Platform, View } from "react-native";
+import { Image, Linking, Platform, Pressable, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { openExternalUrl, useRpc, useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Modal } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
 import { connectApps, connectAppIds, connectRpc, type connectCard, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect";
 import { connectIcons } from "../shared/connect-icons";
@@ -10,7 +10,7 @@ import { obsidianKey, type ObsidianConnectionIssue } from "../shared/obsidian";
 import { useAssistantData } from "./data";
 import { MailManagement, useMail } from "./mail-settings";
 import { messages } from "./strings";
-import { ActionBar, Button, Field, ModalLoading, ModalText, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, ConnectionStatus, Field, ModalLoading, ModalText, SettingsCard, SettingsCardGrid, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
 
 type Input = z.input<typeof connectRpc.input>;
 type Card = z.output<typeof connectCard>;
@@ -27,6 +27,24 @@ export function ConnectIcon({ icon, size }: { icon: IconId; size: number }) {
 function appName(app: ConnectApp, t: Translate) {
   if (app === "apple-apps") return t("connectAppleName");
   return app === "feishu-docs" ? t("connectFeishuName") : connectApps[app].name;
+}
+
+function AuthorizationLink({ theme, label, url, open }: { theme: Theme; label: string; url: string; open(url: string): void }) {
+  const { fontFamily, fontSize } = useUiMetrics();
+  return <View testID="connect-authorization-link" style={{ minWidth: 0, padding: 12, gap: 4, borderWidth: 1,
+    borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
+    <ModalText theme={theme} strong size="caption">{label}</ModalText>
+    {Platform.OS === "web" ? <a href={url} target="_blank" rel="noopener noreferrer"
+      style={{ fontFamily, fontSize: Math.max(10, fontSize - 2), color: theme.colors.accent, overflowWrap: "anywhere", textDecoration: "underline" }}
+      onClick={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        open(url);
+      }}>{url}</a> :
+      <Pressable accessibilityRole="link" onPress={() => open(url)}>
+        <ModalText theme={theme} color={theme.colors.accent} size="caption" wrap>{url}</ModalText>
+      </Pressable>}
+  </View>;
 }
 
 function useConnect(hostId: string) {
@@ -115,30 +133,24 @@ function ObsidianKeyForm({ theme, ui, card, close }: {
   </View>;
 }
 
-function StateLabel({ theme, label, ok }: { theme: Theme; label: string; ok?: boolean }) {
-  const color = ok ? theme.colors.statusSuccess : theme.colors.statusWarning;
-  return <View style={{ ...wrapRow, gap: 5 }}>
-    <Icon name={ok ? "CircleCheck" : "CircleAlert"} size={14} color={color} />
-    <ModalText theme={theme} color={color} size="caption">{label}</ModalText>
-  </View>;
-}
-
-function ApplicationRow({ theme, name, detail, icon, controls }: {
-  theme: Theme; name: string; detail: string; icon: IconId; controls: ReactNode;
+function ApplicationCard({ theme, name, detail, icon, status, controls }: {
+  theme: Theme; name: string; detail: string; icon: IconId; status?: ReactNode; controls?: ReactNode;
 }) {
-  return <View testID={"connect-app-" + icon} style={{ ...wrapRow, minHeight: 72, gap: 12, paddingVertical: 13, justifyContent: "space-between",
-    borderBottomWidth: 1, borderColor: theme.colors.border }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minWidth: 155, flex: 1 }}>
-      <View style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center" }}>
-        <ConnectIcon icon={icon} size={icon === "mail" ? 36 : 28} />
+  return <SettingsCard theme={theme} testID={"connect-app-" + icon}>
+    <View style={wrapRow}>
+      <View style={{ ...row, flex: 1, minWidth: 104 }}>
+        <View style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}>
+          <ConnectIcon icon={icon} size={icon === "mail" ? 38 : 32} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <ModalText theme={theme} strong wrap compact>{name}</ModalText>
+          {status}
+        </View>
       </View>
-      <View style={{ flex: 1, gap: 3 }}>
-        <ModalText theme={theme} strong wrap>{name}</ModalText>
-        <ModalText theme={theme} muted size="caption" wrap>{detail}</ModalText>
-      </View>
+      {controls && <View style={{ ...wrapRow, maxWidth: "100%", justifyContent: "flex-end", marginLeft: "auto" }}>{controls}</View>}
     </View>
-    <View style={{ ...wrapRow, justifyContent: "flex-end", marginLeft: "auto" }}>{controls}</View>
-  </View>;
+    <ModalText theme={theme} muted wrap compact>{detail}</ModalText>
+  </SettingsCard>;
 }
 
 type Presentation = { title: string; detail?: string; secondary?: string; status?: string; controls?: ReactNode };
@@ -147,7 +159,7 @@ function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectSta
   const name = appName(app, t);
   const labels = { app: name };
   function button(label: string, onPress: () => void, quiet = false, icon?: string) {
-    return <Button theme={theme} label={label} primary={!quiet} quiet={quiet} disabled={busy} onPress={onPress} icon={icon} />;
+    return <Button theme={theme} label={label} primary={!quiet} quiet={quiet} compact={!card} disabled={busy} onPress={onPress} icon={icon} />;
   }
   const begin = editObsidian ?? (() => act({ action: "begin", app, locale: language }));
   const recheck = () => act({ action: "recheck", app });
@@ -206,72 +218,89 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   const data = useAssistantData();
   const mail = useMail({ data, id: "", hostId }, true, true);
   const [mailView, setMailView] = useState<"accounts" | "new" | null>(mailInitially ? "accounts" : null);
-  const [detailsApp, setDetailsApp] = useState<ConnectApp>();
+  const [activeApp, setActiveApp] = useState<ConnectApp>();
   const [obsidianEditing, setObsidianEditing] = useState(false);
-  const details = detailsApp && query.data?.[detailsApp];
-  const detailsOpen = !!detailsApp && details?.kind === "connected";
   const { inset } = useUiMetrics();
   const count = mail.connections.filter(({ status }) => status === "ready").length;
-  if (mailView) return <View style={{ gap: 8 }}>
-    <MailManagement theme={theme} data={data} id="" hostId={hostId} startConnecting={mailView === "new"} onCatalogBack={() => setMailView(null)} />
-  </View>;
+  const state = activeApp && query.data?.[activeApp];
+  const connected = state?.kind === "connected";
+  const panel = activeApp && state && present(theme, ui, activeApp, state, undefined, activeApp === "obsidian" ? () => setObsidianEditing(true) : undefined);
+  const preparing = state?.kind === "starting" || (state?.kind === "connect" && ui.busy && ui.action?.action === "begin");
+  function closeApp() {
+    setActiveApp(undefined);
+    setObsidianEditing(false);
+  }
+  function openApp(app: ConnectApp, current: ConnectState) {
+    setActiveApp(app);
+    setObsidianEditing(app === "obsidian" && current.kind === "connect");
+    if (app !== "obsidian" && current.kind === "connect") ui.act({ action: "begin", app, locale: ui.language });
+  }
+  if (mailView === "accounts") return <MailManagement theme={theme} data={data} id="" hostId={hostId}
+    onCatalogBack={() => setMailView(null)} />;
   return <View testID="connect-overview">
     <View style={{ marginBottom: 8 }}><ModalText theme={theme} muted size="caption">{t("connectIntro")}</ModalText></View>
     {(query.isPending || mail.query.isPending) && <ModalLoading theme={theme} label={t("loading")} />}
-    {((ui.failed && !detailsOpen) || query.isError || mail.query.isError) && <View style={wrapRow}>
+    {((ui.failed && !activeApp) || query.isError || mail.query.isError) && <View style={wrapRow}>
       <Status theme={theme} text={t("connectUnavailable")} />
       <Button theme={theme} quiet label={t("retry")} onPress={() => { void query.refetch(); void mail.query.refetch(); }} />
     </View>}
-    {connectAppIds.map((app) => {
-      const state = query.data?.[app];
-      if (!state) return null;
-      const obsidianForm = app === "obsidian" && obsidianEditing;
-      const panel = present(theme, ui, app, state, undefined, app === "obsidian" ? () => setObsidianEditing(true) : undefined);
-      return <View key={app}>
-        <ApplicationRow theme={theme} name={appName(app, t)} detail={t(connectApps[app].description)} icon={connectApps[app].icon}
-          controls={<>{panel.status && state.kind !== "starting" && <StateLabel theme={theme} label={panel.status} ok={state.kind === "connected"} />}{!obsidianForm && panel.controls}
-            {state.kind === "connected" && <Button theme={theme} quiet label={t("connectDetails")}
-              accessibleLabel={t("connectAppDetails", { app: appName(app, t) })} onPress={() => setDetailsApp(app)} />}
-            {state.kind !== "connected" && state.saved && <Button theme={theme} quiet label={t("connectDisconnect")}
-              disabled={ui.busy} onPress={() => ui.act({ action: "disconnect", app })} />}</>} />
-        {(panel.detail || obsidianForm) && <View accessibilityLiveRegion="polite" style={{ marginTop: 16, padding: 16, gap: 6, borderWidth: 1,
-          borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
-          <ModalText theme={theme} size="caption" strong wrap>{panel.title}</ModalText>
-          {obsidianForm ? <ObsidianKeyForm theme={theme} ui={ui} close={() => setObsidianEditing(false)} /> : <>
-            <ModalText theme={theme} size="caption" muted wrap>{panel.detail}</ModalText>
-            {panel.secondary && <ModalText theme={theme} size="caption" muted wrap>{panel.secondary}</ModalText>}
+    <SettingsCardGrid>
+      {connectAppIds.map((app) => {
+        const item = query.data?.[app];
+        if (!item) return null;
+        const name = appName(app, t);
+        const status = present(theme, ui, app, item).status;
+        const working = item.kind === "starting" || item.kind === "waiting";
+        const color = item.kind === "connected" ? theme.colors.statusSuccess : working ? theme.colors.accent : theme.colors.statusWarning;
+        return <ApplicationCard key={app} theme={theme} name={name} detail={t(connectApps[app].description)} icon={connectApps[app].icon}
+          status={status && <ConnectionStatus theme={theme} color={color}>{status}</ConnectionStatus>}
+          controls={<Button theme={theme} compact primary={item.kind === "connect"} outline={item.kind !== "connect"}
+            label={t(item.kind === "connect" ? "connectAction" : "connectDetails")}
+            accessibleLabel={t(item.kind === "connect" ? "connectNamed" : "connectAppDetails", { app: name })}
+            onPress={() => openApp(app, item)} />} />;
+      })}
+      {mail.query.isSuccess && <ApplicationCard theme={theme} name={t("mailSource")} detail={t("connectMailDescription")} icon="mail"
+        status={count > 0 && <ConnectionStatus theme={theme} color={theme.colors.statusSuccess}>{t("connectMailCount", { count })}</ConnectionStatus>}
+        controls={<Button theme={theme} compact outline={mail.connections.length > 0} primary={!mail.connections.length}
+          label={t(mail.connections.length ? "connectManageMail" : "connectAction")}
+          onPress={() => setMailView(mail.connections.length ? "accounts" : "new")} />} />}
+    </SettingsCardGrid>
+    {mailView === "new" && <MailManagement theme={theme} data={data} id="" hostId={hostId}
+      onCatalogBack={() => setMailView(null)} onInitialConnectClose={() => setMailView(null)} startConnecting />}
+    {activeApp && state && panel && <Modal open
+      title={obsidianEditing ? t("connectNamed", { app: appName(activeApp, t) }) : connected ? t("connectAppDetails", { app: appName(activeApp, t) }) : panel.title}
+      icon={<ConnectIcon icon={connectApps[activeApp].icon} size={28} />}
+      onOpenChange={(open) => { if (!open) closeApp(); }}>
+      <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 16, gap: 8 }}>
+        {obsidianEditing ? <ObsidianKeyForm theme={theme} ui={ui} close={closeApp} /> : <>
+          {state.kind === "connected" && <View style={{ padding: 12, gap: 8, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
+            <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+              <ModalText theme={theme} muted>{t(activeApp === "apple-apps" ? "host" : activeApp === "feishu-docs" ? "connectFeishuIdentity" : "connectAccount")}</ModalText>
+              <ModalText theme={theme} strong wrap>{state.account ||
+                t(state.identity === "bot" ? "connectFeishuAppIdentity" : state.identity === "user" ? "connectFeishuUserIdentity" : "connectAccountUnavailable")}</ModalText>
+            </View>
+            <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+              <ModalText theme={theme} muted>{t("connectScopeLabel")}</ModalText>
+              <ModalText theme={theme} strong wrap>{t("connectScope")}</ModalText>
+            </View>
+          </View>}
+          {preparing && <>
+            {activeApp === "notion" && <ModalText theme={theme} muted wrap>{t("connectPreparingAuthorization")}</ModalText>}
+            <ModalLoading theme={theme} label={t("loading")} />
           </>}
-        </View>}
-      </View>;
-    })}
-    {mail.query.isSuccess && <ApplicationRow theme={theme} name={t("mailSource")} detail={t("connectMailDescription")} icon="mail"
-      controls={<>{count > 0 && <StateLabel theme={theme} label={t("connectMailCount", { count })} ok />}
-        <Button theme={theme} quiet={mail.connections.length > 0} primary={!mail.connections.length}
-          label={t(mail.connections.length ? "connectManageMail" : "connectAction")} icon={mail.connections.length > 0 ? "ChevronRight" : undefined}
-          onPress={() => setMailView(mail.connections.length ? "accounts" : "new")} />
-      </>} />}
-    {detailsApp && details?.kind === "connected" && <Modal open title={t("connectAppDetails", { app: appName(detailsApp, t) })}
-      onOpenChange={(open) => { if (!open) setDetailsApp(undefined); }}>
-      <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 8 }}>
-        <View style={{ padding: 16, gap: 8, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
-          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-            <ModalText theme={theme} muted>{t(detailsApp === "apple-apps" ? "host" : detailsApp === "feishu-docs" ? "connectFeishuIdentity" : "connectAccount")}</ModalText>
-            <ModalText theme={theme} strong wrap>{details.account ||
-              t(details.identity === "bot" ? "connectFeishuAppIdentity" : details.identity === "user" ? "connectFeishuUserIdentity" : "connectAccountUnavailable")}</ModalText>
-          </View>
-          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-            <ModalText theme={theme} muted>{t("connectScopeLabel")}</ModalText>
-            <ModalText theme={theme} strong wrap>{t("connectScope")}</ModalText>
-          </View>
-        </View>
-        {detailsApp === "apple-apps" && <ModalText theme={theme} muted wrap>{t("connectApplePermissionHint")}</ModalText>}
-        {ui.error && ui.action?.action === "disconnect" && ui.action.app === detailsApp && <Status theme={theme} text={t("connectUnavailable")} />}
-        <ActionBar leading={<Button theme={theme} quiet label={t("connectDisconnect")} busy={ui.busy}
-          onPress={() => ui.act({ action: "disconnect", app: detailsApp }, { onSuccess: () => setDetailsApp(undefined) })} />}>
-          {detailsApp === "obsidian" && <Button theme={theme} quiet label={t("connectObsidianChangeKey")}
-            onPress={() => { setDetailsApp(undefined); setObsidianEditing(true); }} />}
-          <Button theme={theme} quiet label={t("reviewClose")} onPress={() => setDetailsApp(undefined)} />
-        </ActionBar>
+          {panel.detail && <ModalText theme={theme} muted wrap>{panel.detail}</ModalText>}
+          {state.kind === "waiting" && <AuthorizationLink theme={theme} label={t("connectAuthorizationLink")} url={state.url} open={ui.link} />}
+          {panel.secondary && <ModalText theme={theme} muted size="caption" wrap>{panel.secondary}</ModalText>}
+          {connected && activeApp === "apple-apps" && <ModalText theme={theme} muted wrap>{t("connectApplePermissionHint")}</ModalText>}
+          {ui.failed && <Status theme={theme} text={t("connectUnavailable")} />}
+          <ActionBar leading={(connected || state.saved) && <Button theme={theme} outline compact label={t("connectDisconnect")} disabled={ui.busy}
+            onPress={() => ui.act({ action: "disconnect", app: activeApp }, { onSuccess: closeApp })} />}>
+            {connected && activeApp === "obsidian" && <Button theme={theme} outline compact label={t("connectObsidianChangeKey")}
+              onPress={() => setObsidianEditing(true)} />}
+            {panel.controls}
+            <Button theme={theme} outline compact label={t("reviewClose")} onPress={closeApp} />
+          </ActionBar>
+        </>}
       </Modal.Content>
     </Modal>}
   </View>;
