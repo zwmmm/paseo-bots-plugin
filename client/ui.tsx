@@ -31,20 +31,30 @@ export function useUiMetrics() {
   return useContext(uiMetrics) ?? { ...getUiTypography(), target: 44, inset: 16 };
 }
 
-export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines, color, wrap }: {
-  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number; color?: string; wrap?: boolean;
+export function ModalText({ theme, children, muted, strong, size = "body", numberOfLines, color, wrap, compact }: {
+  theme: Theme; children: ReactNode; muted?: boolean; strong?: boolean; size?: "body" | "caption" | "title"; numberOfLines?: number; color?: string; wrap?: boolean; compact?: boolean;
 }) {
   const { fontFamily, fontSize } = useUiMetrics();
-  const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - 2) : fontSize;
+  const sizePoints = size === "title" ? fontSize + 4 : size === "caption" ? Math.max(10, fontSize - (compact ? 3 : 2)) : fontSize - (compact ? 1 : 0);
+  const lineHeight = compact ? sizePoints + (size === "caption" ? 3 : 4) : Math.ceil(sizePoints * 1.5);
   return <Text strong={strong} numberOfLines={numberOfLines} style={{ color: color ?? (muted ? theme.colors.foregroundMuted : theme.colors.foreground),
     ...(wrap && Platform.OS === "web" && { overflowWrap: "anywhere" as const }),
-    fontFamily, fontSize: sizePoints, lineHeight: Math.ceil(sizePoints * 1.5) }}>{children}</Text>;
+    fontFamily, fontSize: sizePoints, lineHeight }}>{children}</Text>;
 }
 
 export function ModalLoading({ theme, label }: { theme: Theme; label: string }) {
   return <View accessibilityRole="progressbar" accessibilityLabel={label}
     style={{ minHeight: 128, alignItems: "center", justifyContent: "center" }} testID="paseo-bots-settings-loading">
     <ActivityIndicator color={theme.colors.foregroundMuted} size="small" />
+  </View>;
+}
+
+export function ConnectionStatus({ theme, color, children, oneLine }: { theme: Theme; color: string; children: ReactNode; oneLine?: boolean }) {
+  return <View style={{ ...row, gap: 5, minWidth: 0, flexShrink: 1 }}>
+    <View aria-hidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, flexShrink: 0 }} />
+    <View style={{ flexShrink: 1, minWidth: 0 }}>
+      <ModalText theme={theme} color={color} size="caption" compact wrap numberOfLines={oneLine ? 1 : undefined}>{children}</ModalText>
+    </View>
   </View>;
 }
 
@@ -179,6 +189,28 @@ export function FormCard({ theme, title, icon, headingAction, testID, children }
   </Card>;
 }
 
+const settingsCardWidth = createContext<number | "100%">("100%");
+const settingsCardGap = 12;
+const settingsCardMinWidth = 264;
+
+export function SettingsCardGrid({ children }: { children: ReactNode }) {
+  const [width, setWidth] = useState(0);
+  const columns = Math.max(1, Math.floor((width + settingsCardGap) / (settingsCardMinWidth + settingsCardGap)));
+  const cardWidth = columns === 1 ? "100%" : Math.floor((width - (columns - 1) * settingsCardGap) / columns);
+  return <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+    style={{ flexDirection: "row", flexWrap: "wrap", gap: settingsCardGap }}>
+    <settingsCardWidth.Provider value={cardWidth}>{children}</settingsCardWidth.Provider>
+  </View>;
+}
+
+export function SettingsCard({ theme, testID, children }: { theme: Theme; testID?: string; children: ReactNode }) {
+  const width = useContext(settingsCardWidth);
+  return <Card testID={testID} style={{ width, flexShrink: 0, paddingHorizontal: 12, paddingVertical: 11, gap: 6,
+    borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface2 }}>
+    {children}
+  </Card>;
+}
+
 export function ActionBar({ leading, children }: { leading?: ReactNode; children: ReactNode }) {
   return <CardFooter style={{ ...wrapRow,
     justifyContent: leading ? "space-between" : "flex-end", paddingTop: 8 }}>
@@ -187,13 +219,13 @@ export function ActionBar({ leading, children }: { leading?: ReactNode; children
   </CardFooter>;
 }
 
-export function ConfirmDelete({ theme, data, title, description, onCancel, onDelete }: {
+export function ConfirmDelete({ theme, data, title, description, onCancel, onDelete, hideTitle }: {
   theme: Theme; data: Pick<AssistantData, "t" | "error" | "pending">;
-  title?: string; description?: string; onCancel(): void; onDelete(): void;
+  title?: string; description?: string; hideTitle?: boolean; onCancel(): void; onDelete(): void;
 }) {
   const { t, error, pending } = data;
   return <View style={{ gap: 16 }}>
-    <ModalText theme={theme} strong>{title ?? t("removeItem")}</ModalText>
+    {!hideTitle && <ModalText theme={theme} strong>{title ?? t("removeItem")}</ModalText>}
     {description && <Muted theme={theme}>{description}</Muted>}
     <Status theme={theme} text={error} />
     <ActionBar>
