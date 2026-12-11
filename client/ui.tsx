@@ -205,8 +205,13 @@ export function SettingsCardGrid({ children }: { children: ReactNode }) {
 
 export function SettingsCard({ theme, testID, children }: { theme: Theme; testID?: string; children: ReactNode }) {
   const width = useContext(settingsCardWidth);
-  return <Card testID={testID} style={{ width, flexShrink: 0, paddingHorizontal: 12, paddingVertical: 11, gap: 6,
-    borderRadius: 10, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface2 }}>
+  const [hovered, setHovered] = useState(false);
+  const { border, foregroundMuted, surface2 } = theme.colors;
+  return <Card testID={testID}
+    onPointerEnter={({ nativeEvent }) => { if (nativeEvent.pointerType !== "touch") setHovered(true); }}
+    onPointerLeave={() => setHovered(false)}
+    style={{ width, flexShrink: 0, paddingHorizontal: 12, paddingVertical: 11, gap: 6,
+      borderRadius: 10, borderWidth: 1, borderColor: hovered ? foregroundMuted : border, backgroundColor: surface2 }}>
     {children}
   </Card>;
 }

@@ -591,7 +591,7 @@ export function MailManagement(props: Props & { onClose?(): void; startConnectin
         <MailboxIdentity theme={theme} name={title} address={address} provider={provider} />
         <View style={{ ...row, gap: 6 }}>
           <View style={{ ...row, gap: 6, flex: 1, minWidth: 0 }}>{statusSummary}</View>
-          <Button theme={theme} compact label={t("connectManageAccount")} accessibleLabel={editLabel}
+          <Button theme={theme} compact outline label={t("connectManageAccount")} accessibleLabel={editLabel}
             disabled={busy} onPress={edit} />
         </View>
       </SettingsCard>
