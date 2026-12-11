@@ -1,3 +1,5 @@
+import { ConnectCard } from "./client/connect";
+import { connectCard, connectCardKind } from "./shared/connect";
 import { MAIL_CARD_KIND, mailCard } from "./shared/mail";
 import { setMailSettingsNavigation } from "./client/mail-settings";
 import { MailCard } from "./client/mail-card";
@@ -80,6 +82,10 @@ export default function contribute(client: PluginClientContext) {
     kind: MAIL_CARD_KIND, version: 1, schema: mailCard,
     Component: (props) => <QueryClientProvider client={cache}><MailCard {...props} /></QueryClientProvider>,
   });
+  const removeConnect = client.addTimelineRenderer({
+    kind: connectCardKind, version: 1, schema: connectCard,
+    Component: (props) => <QueryClientProvider client={cache}><ConnectCard {...props} /></QueryClientProvider>,
+  });
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
   });
@@ -100,5 +106,5 @@ export default function contribute(client: PluginClientContext) {
   const removeMcpTimeline = client.addTimelineTransformer?.(privateMcpTimeline);
   const removeMcpAuth = client.addTimelineRenderer({ kind: privateMcpAuthKind, version: 1, schema: privateMcpAuth,
     Component: (props) => <QueryClientProvider client={cache}><PrivateMcpAuthNotice {...props} /></QueryClientProvider> });
-  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeConnect(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

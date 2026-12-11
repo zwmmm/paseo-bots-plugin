@@ -1,3 +1,4 @@
+import { ConnectionNotice } from "./connect";
 import { AgentModelSelect } from "./rnr/select";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -31,6 +32,7 @@ function ConnectCard({ theme, host, card }: Pick<CardProps, "theme" | "host"> & 
   const mail = useMail({ data, id: "", hostId: host.id }, true, true);
   const cache = useQueryClient();
   const resultKey = ["mail-connection-card", host.id, card.id];
+  const [connecting, setConnecting] = useState(false);
   const [result, setResult] = useState(() => cache.getQueryData<MailConnection | null>(resultKey));
   function finish(connection: MailConnection | null) {
     cache.setQueryData(resultKey, connection);
@@ -40,6 +42,11 @@ function ConnectCard({ theme, host, card }: Pick<CardProps, "theme" | "host"> & 
   if (result) return <EventNotice theme={theme} testID="mail-connect-complete" icon="MailCheck" title={t("mailConnected")}>
     <MailRow theme={theme} label={t(result.send ? "mailSendingEnabled" : "mailSendingDisabled")}>{mailboxLabel(result)}</MailRow>
   </EventNotice>;
+  if (!connecting) return <ConnectionNotice theme={theme} testID="mail-connect-needed" title={t("mailConnect")} icon="mail"
+    actions={<Button theme={theme} primary label={t("mailConnect")} onPress={() => setConnecting(true)} />}>
+    <ModalText theme={theme} wrap>{t("connectMailNeeded")}</ModalText>
+    <ModalText theme={theme} size="caption" muted wrap>{t("connectMailSettingsHint")}</ModalText>
+  </ConnectionNotice>;
   return <NewMailboxForm {...{ theme, data, mail }} id="" hostId={host.id} initialAddress={card.address}
     onDone={finish} onCancel={() => finish(null)} />;
 }

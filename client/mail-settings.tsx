@@ -1,3 +1,4 @@
+import { connectIcons } from "../shared/connect-icons";
 import mailProviderIcons from "./mail-provider-icons.json";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { z } from "zod";
@@ -250,13 +251,33 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
   </View>;
 }
 
-export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, onDone, onCancel }: Props & {
-  mail: Pick<MailSettingsData, "run" | "query">; initialAddress?: string;
+export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, addressFirst, onDone, onCancel }: Props & {
+  mail: Pick<MailSettingsData, "run" | "query">; initialAddress?: string; addressFirst?: boolean;
   onDone(connection: MailConnection): void; onCancel(): void;
 }) {
   const { t } = data;
   const [connected, setConnected] = useState<MailConnection>();
   const [send, setSend] = useState(false);
+  const [email, setEmail] = useState(initialAddress ?? "");
+  const [confirmedAddress, confirmAddress] = useState<string>();
+  const [invalidAddress, setInvalidAddress] = useState(false);
+  if (addressFirst && !confirmedAddress) return <View style={{ maxWidth: 650, gap: 8 }} testID="mail-connect-address">
+    <ModalText theme={theme} strong>{t("mailConnect")}</ModalText>
+    <View style={{ padding: 16, borderRadius: 8, gap: 8, backgroundColor: theme.colors.surface2 }}>
+      <Field theme={theme} label={t("mailAddress")} value={email} onChangeText={(value) => { setEmail(value); setInvalidAddress(false); }}
+        placeholder={t("mailAddressHint")} maxLength={320} />
+      <ModalText theme={theme} muted size="caption">{t("connectMailAddressHint")}</ModalText>
+      {invalidAddress && <Message theme={theme} text={t("mailAddressInvalid")} />}
+    </View>
+    <ActionBar>
+      <Button theme={theme} quiet label={t("cancel")} onPress={onCancel} />
+      <Button theme={theme} primary label={t("connectMailNext")} onPress={() => {
+        const parsed = address.safeParse(email);
+        if (parsed.success) confirmAddress(parsed.data);
+        else setInvalidAddress(true);
+      }} />
+    </ActionBar>
+  </View>;
   if (connected && !send) return <FormCard theme={theme} icon="Send" title={t("mailOfferSending")}>
     <MailRow theme={theme} label={t("mailConnected")}>{mailboxLabel(connected)}</MailRow>
     <ActionBar>
@@ -265,7 +286,7 @@ export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, 
     </ActionBar>
   </FormCard>;
   return <FormCard theme={theme} icon={send ? "Send" : "Mail"} title={t(send ? "mailSendAuth" : "mailConnect")}>
-    <MailConnectForm key={send ? "send" : "receive"} {...{ theme, data, id, hostId, mail, send, initialAddress }} existing={connected}
+    <MailConnectForm key={send ? "send" : "receive"} {...{ theme, data, id, hostId, mail, send }} initialAddress={confirmedAddress ?? initialAddress} existing={connected}
       onConnected={(connection) => { if (send || connection.send) onDone(connection); else setConnected(connection); }}
       onCancel={() => { if (connected) onDone(connected); else onCancel(); }} />
   </FormCard>;
@@ -448,14 +469,15 @@ export function MailPreview({ data, theme, trigger, automatic, showFilterError, 
   </View>;
 }
 
-export function MailManagement(props: Props & { onClose?(): void }) {
-  const { theme, data, id, hostId, onClose } = props;
+export function MailManagement(props: Props & { onClose?(): void; startConnecting?: boolean; onCatalogBack?(): void }) {
+  const { theme, data, id, hostId, onClose, startConnecting, onCatalogBack } = props;
+  const connectCatalog = Boolean(onCatalogBack);
   const { t } = data;
   const mail = useMail({ data, id, hostId }, true, true);
   const [editing, setEditing] = useState<string>();
   const bots = mail.query.data?.bots ?? [];
   const usage = mail.query.data?.usage ?? [];
-  const [selected, setSelected] = useState<true | MailConnection>();
+  const [selected, setSelected] = useState<true | MailConnection | undefined>(startConnecting ? true : undefined);
   const [send, setSend] = useState(false);
   const [write, setWrite] = useState(false);
   const [merging, setMerging] = useState<{ source: MailConnection; target: MailConnection }>();
@@ -485,18 +507,25 @@ export function MailManagement(props: Props & { onClose?(): void }) {
   </FormCard>;
   if (removing) return <ConfirmDelete theme={theme} data={operationData} title={t("mailRemoveTitle")} description={[t("mailRemoveHint"), ...mailImpact(removing, bots, usage)].join("\n")}
     onCancel={() => setRemoving(undefined)} onDelete={() => void apply({ action: "remove", id: removing.id, revision: removing.revision }).then((done) => { if (done) setRemoving(undefined); })} />;
-  if (selected === true) return <NewMailboxForm {...{ theme, data, id, hostId, mail }}
-    onDone={() => setSelected(undefined)} onCancel={() => setSelected(undefined)} />;
+  if (selected === true) return <View style={{ gap: 8 }}>
+    {connectCatalog && <View style={{ alignSelf: "flex-start" }}><Button theme={theme} quiet icon="ArrowLeft"
+      label={t("mailSource")} onPress={() => setSelected(undefined)} /></View>}
+    <NewMailboxForm {...{ theme, data, id, hostId, mail }} addressFirst={connectCatalog}
+      onDone={() => setSelected(undefined)} onCancel={() => setSelected(undefined)} />
+  </View>;
   if (selected) return <FormCard theme={theme} icon={send ? "Send" : "Mail"}
     title={t(send ? "mailSendAuth" : write ? "mailWriteAuth" : "mailReconnect")}>
     <MailConnectForm {...{ theme, data, id, hostId, mail, send, write }} existing={selected}
       onConnected={() => setSelected(undefined)} onCancel={() => setSelected(undefined)} />
   </FormCard>;
   return <View style={{ gap: 16 }}>
-    <Muted theme={theme}>{t("mailSharedHint")}</Muted>
+    {onCatalogBack && <View style={{ alignSelf: "flex-start" }}><Button theme={theme} quiet icon="ArrowLeft"
+      label={t("connectMailBack")} onPress={onCatalogBack} /></View>}
+    {!connectCatalog && <Muted theme={theme}>{t("mailSharedHint")}</Muted>}
     {mail.query.isPending && <ModalLoading theme={theme} label={t("loading")} />}
     {mail.query.isError && <Message theme={theme} text={data.label(mail.query.error)} />}
-    <View style={{ alignSelf: mail.query.isSuccess && !mail.connections.length ? "center" : "flex-start" }}>
+    <View style={{ ...wrapRow, justifyContent: connectCatalog ? "space-between" : "flex-start" }}>
+      {connectCatalog && <ModalText theme={theme} strong>{t("mailSource")}</ModalText>}
       <Button theme={theme} primary label={t("mailConnect")} icon="Plus" onPress={() => { setSend(false); setWrite(false); setSelected(true); }} />
     </View>
     <View>{mail.connections.map((connection, index) => {
@@ -508,23 +537,32 @@ export function MailManagement(props: Props & { onClose?(): void }) {
         : status === "ready" ? "mailConnected" : mailStatusLabel[status]);
       const healthColor = status === "ready" ? theme.colors.statusSuccess : theme.colors.statusWarning;
       const detail = [
-        title.toLowerCase() !== address.toLowerCase() ? address : undefined,
+        connectCatalog || title.toLowerCase() !== address.toLowerCase() ? address : undefined,
+        connectCatalog ? t(providerLabel[provider]) : undefined,
         syncMode && syncedAt ? new Date(syncedAt).toLocaleString(data.locale, {
           month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
         }) : undefined,
       ].filter(Boolean).join(" · ");
-      const meta = <View style={{ ...wrapRow, gap: 8, minWidth: 0 }}>
+      const meta = <View style={{ ...wrapRow, gap: 6, minWidth: 0 }}>
+        {connectCatalog && !!detail && <ModalText theme={theme} size="caption" muted wrap>{detail}</ModalText>}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
           <View aria-hidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: healthColor }} />
           <ModalText theme={theme} size="caption" color={healthColor}>{health}</ModalText>
         </View>
         <Muted theme={theme}>{t(connection.send ? "mailSendingEnabled" : "mailSendingDisabled")}</Muted>
-        {!!detail && <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} size="caption" muted wrap>{detail}</ModalText></View>}
+        {!connectCatalog && !!detail && <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} size="caption" muted wrap>{detail}</ModalText></View>}
       </View>;
       return <View key={mailboxId}>
-        <CollectionRow {...{ theme, index, title, meta }} strong tooltip leading={<MailProviderIcon key={provider} {...{ theme, provider }} />}
+        {connectCatalog ? <View style={{ ...wrapRow, minHeight: 72, gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderColor: theme.colors.border }}>
+          <View style={{ width: 28, alignItems: "center" }}>
+            <MailProviderIcon key={provider} {...{ theme, provider }} size={provider === "custom" ? 28 : 22} />
+          </View>
+          <View style={{ flex: 1, minWidth: 130, gap: 3 }}><ModalText theme={theme} strong wrap>{title}</ModalText>{meta}</View>
+          <Button theme={theme} quiet icon="Pencil" label={t("connectManageAccount")} accessibleLabel={t("mailEditNamed", { name: title })}
+            disabled={busy} onPress={() => { setEditing(open ? undefined : mailboxId); setError(""); }} />
+        </View> : <CollectionRow {...{ theme, index, title, meta }} strong tooltip leading={<MailProviderIcon key={provider} {...{ theme, provider }} />}
           editLabel={t("mailEditNamed", { name: title })}
-          onEdit={() => { if (!busy) { setEditing(open ? undefined : mailboxId); setError(""); } }} />
+          onEdit={() => { if (!busy) { setEditing(open ? undefined : mailboxId); setError(""); } }} />}
         {open && <View style={{ gap: 8, marginBottom: 12 }}>
           <MailConnectionEditor {...{ theme, data, connection, bots, usage, busy, apply }}>
             {!!connection.mergeCandidates?.length && <MailSelect theme={theme} label={t("mailMerge")}
@@ -554,11 +592,11 @@ export function MailManagement(props: Props & { onClose?(): void }) {
   </View>;
 }
 
-function MailProviderIcon({ theme, provider }: { theme: Theme; provider: MailProvider }) {
+function MailProviderIcon({ theme, provider, size = 18 }: { theme: Theme; provider: MailProvider; size?: number }) {
   const [failed, setFailed] = useState(false);
-  const uri = provider === "custom" ? undefined : mailProviderIcons[provider === "m365" ? "outlook" : provider];
-  return <View aria-hidden style={{ width: 18, height: 18, flexShrink: 0 }}>
-    {uri && !failed ? <Image source={{ uri }} style={{ width: 18, height: 18 }} resizeMode="contain" onError={() => setFailed(true)} />
+  const uri = provider === "custom" ? connectIcons.mail : microsoft(provider) ? connectIcons.outlook : mailProviderIcons[provider];
+  return <View aria-hidden style={{ width: size, height: size, flexShrink: 0 }}>
+    {uri && !failed ? <Image source={{ uri }} style={{ width: size, height: size }} resizeMode="contain" onError={() => setFailed(true)} />
       : <Icon name="Mail" size={18} color={theme.colors.foregroundMuted} />}
   </View>;
 }
