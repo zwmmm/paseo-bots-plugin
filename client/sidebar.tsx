@@ -248,9 +248,10 @@ function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call 
   return null;
 }
 
-export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes, shortcutsEnabled }: PluginSidebarItemProps & {
+export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes, shortcutsEnabled, onOpenPluginSettings }: PluginSidebarItemProps & {
   reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds"> & Partial<Pick<ReviewScope, "botId">>>;
   shortcutsEnabled?: boolean;
+  onOpenPluginSettings?: () => void;
 }) {
   const data = useAssistantData();
   const live = useAssistantChanges();
@@ -398,6 +399,8 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontFamily, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
         <SidebarAction {...{ theme }} label={t("add")} icon="Plus"
           onPress={() => setSettings({ title: t("add") })} />
+        {onOpenPluginSettings && <SidebarAction {...{ theme }} label={t("openPluginSettings")} icon="Settings2"
+          onPress={onOpenPluginSettings} />}
       </View>
       {data.error && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
         <Status {...{ theme }} text={data.error} />

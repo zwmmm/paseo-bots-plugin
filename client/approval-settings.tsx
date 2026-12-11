@@ -97,7 +97,7 @@ export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: 
         <ModalText theme={theme} strong={mail === value}>{t(value ? "connectApps" : "pluginBasics")}</ModalText>
       </Pressable>)}
     </View>
-    <View role="tabpanel">{mail ? <ConnectSettings key={host.id + String(mailInitially)} theme={theme} hostId={host.id} mailInitially={!!mailInitially} />
+    <View role="tabpanel" style={mail ? { paddingBottom: 16 } : undefined}>{mail ? <ConnectSettings key={host.id + String(mailInitially)} theme={theme} hostId={host.id} mailInitially={!!mailInitially} />
       : <GeneralSettings key={host.id} {...props} />}</View>
   </View>;
 }

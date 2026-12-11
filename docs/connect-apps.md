@@ -31,8 +31,8 @@ The [remote MCP provider](../server/connect-mcp.ts) uses Streamable HTTP and dis
 Use the [provider contract](../server/connect-provider.ts). The [Feishu CLI adapter](../server/connect-lark.ts) illustrates an alternative authorization and transport.
 
 - `inspect` reports host prerequisites. Keep it safe to call while rendering status.
-- `authorize` supplies a verified provider URL through `onUrl` and passes the resulting server-side credential to `commit`. Honor the abort signal and clean up abandoned local authorization state. The service rotates the connection revision and rejects callbacks after cancellation or replacement.
-- `tools` returns read tool metadata. `read` validates its arguments and performs the bounded read. A CLI provider uses a fixed executable and argument array, an isolated credential directory, and the signed-in user's authority.
+- `authorize` supplies a verified OAuth URL through `onUrl` and passes the resulting server-side credential to `commit`. Honor the abort signal and clean up abandoned OAuth state. For an existing CLI login, `readSession` checks the host's signed-in user and returns the account metadata for the connection.
+- `tools` returns read tool metadata. `read` validates its arguments and performs the bounded read. Use a fixed CLI executable and argument array and verify that the CLI is still signed in as the connected user.
 - Add `refresh` or `dispose` if the provider needs them. Emit only safe connection states. Keep tokens, device codes, secrets, and raw upstream errors server-side. Reuse [the HTTP proxy dispatcher](../server/http-proxy.ts) and honor the launching environment's proxy exclusions.
 
 The host store isolates credentials by app. Disconnect invalidates the authorization revision and aborts active reads. The chat tool is scoped to verified foreground Bot sessions. The app contract currently exposes discovery and read actions.
@@ -43,10 +43,23 @@ The host store isolates credentials by app. Disconnect invalidates the authoriza
 | --- | --- | --- |
 | Notion | Desktop browser on the Paseo host | Official MCP OAuth discovery, Dynamic Client Registration, and PKCE. The Bot can search and read within the authorized workspaces. |
 | Google Drive | Set `PASEO_CONNECT_GOOGLE_CLIENT_ID` and `PASEO_CONNECT_GOOGLE_CLIENT_SECRET` in the host launch environment. Use a registered desktop OAuth client with the AI-powered agent option, Drive API, Drive MCP API, and Google Picker enabled. | OAuth with PKCE and the `drive.file` scope. Select files in Google's desktop Picker. Paseo reads only IDs selected in the current connection. |
-| Feishu Docs | Install official `lark-cli` 1.0.101 or a compatible 1.x release on the host PATH. An absolute `PASEO_CONNECT_LARK_CLI` may point to the installed binary. | Set up the app in Feishu and authorize as the user. The CLI requests `docx:document:readonly`, `wiki:node:read`, and `search:docs:read`. Organization policy still controls access. |
+| Feishu Docs | Install official `lark-cli` 1.0.101 or a compatible 1.x release on the host PATH. An absolute `PASEO_CONNECT_LARK_CLI` may point to the installed binary. | Sign in through the CLI on the Paseo daemon host. The plugin checks `lark-cli auth status --json` and reads as the connected user. |
 | Email | Use the existing account and provider requirements. | The **Email** row opens existing mailbox management. Sending and mail modifications keep their existing authorization and review behavior. |
 
-Run document OAuth from the desktop on the same machine as the Paseo daemon. The OAuth listener binds only to IPv4 loopback on an available port. The Feishu device flow reports completion through the Paseo connection state after the CLI finishes. Run only read examples when checking documents.
+Run browser OAuth from the desktop on the same machine as the Paseo daemon. The OAuth listener binds only to IPv4 loopback on an available port. Run only read examples when checking documents.
+
+### Connect Feishu Docs from a terminal
+
+1. Use the same OS account that runs the Paseo daemon. If you use a non-default CLI configuration directory, set the same `LARKSUITE_CLI_CONFIG_DIR` and, if applicable, `LARKSUITE_CLI_DATA_DIR` in the daemon's launch environment.
+2. If the CLI has no app configuration, run `lark-cli config init --new --brand feishu` and complete the CLI prompts.
+3. Sign in with document read and search permissions, then check the CLI reports the user identity. Organization policy still controls access.
+
+   ```sh
+   lark-cli auth login --scope "docx:document:readonly wiki:node:read search:docs:read"
+   lark-cli auth status
+   ```
+
+4. In **Connect apps**, select **Connect** or **Check again** for **Feishu Docs**. A connected account appears after Paseo can read the CLI login. The CLI manages its own credentials. **Disconnect** removes the connection from Paseo and leaves the terminal login available.
 
 ## Verify and submit the PR
 

@@ -1,6 +1,8 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 
+export const feishuReadScope = "docx:document:readonly wiki:node:read search:docs:read";
+
 export const connectApps = {
   "google-drive": {
     provider: "remote-mcp", name: "Google Drive", icon: "google-drive", description: "connectDriveDescription",

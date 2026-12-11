@@ -49,3 +49,38 @@ test("authorization is only initiated by begin, and disconnect denies old caller
   await connect.disconnect("notion");
   await assert.rejects(connect.read("notion", "notion-fetch", {}), /CONNECT_UNAVAILABLE/);
 });
+
+test("the catalog checks prerequisites only on an explicit connect or recheck", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "connect-prerequisite-"));
+  const lifetime = new AbortController();
+  t.after(async () => { lifetime.abort(); await rm(root, { recursive: true, force: true }); });
+
+  let larkInstalled = false;
+  const checks = [];
+  const adapter = {
+    inspect: async ({ name }) => {
+      checks.push(name);
+      if (name === "Google Drive") return "setup_required";
+      return larkInstalled ? "ready" : "install_required";
+    },
+    authorize: () => assert.fail("These requests must not start authorization"),
+  };
+  const connect = createConnect(root, lifetime.signal, { "remote-mcp": adapter, "lark-cli": adapter });
+
+  assert.deepEqual(await connect.list(), {
+    "google-drive": { kind: "connect" }, notion: { kind: "connect" }, "feishu-docs": { kind: "connect" },
+  });
+  assert.deepEqual(checks, []);
+
+  assert.equal((await connect.begin("google-drive", "en")).kind, "setup_required");
+  assert.equal((await connect.begin("feishu-docs", "en")).kind, "install_required");
+  assert.deepEqual(checks, ["Google Drive", "Feishu Docs"]);
+
+  larkInstalled = true;
+  assert.equal((await connect.list())["feishu-docs"].kind, "install_required");
+  assert.deepEqual(checks, ["Google Drive", "Feishu Docs"]);
+
+  assert.equal((await connect.recheck("feishu-docs")).kind, "connect");
+  assert.equal((await connect.state("feishu-docs")).kind, "connect");
+  assert.deepEqual(checks, ["Google Drive", "Feishu Docs", "Feishu Docs"]);
+});

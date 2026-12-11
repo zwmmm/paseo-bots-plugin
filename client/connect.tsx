@@ -2,14 +2,14 @@ import { useState, type ReactNode } from "react";
 import { Image, Linking, Platform, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { openExternalUrl, useRpc, useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
-import { connectApps, connectAppIds, connectRpc, type connectCard, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect";
+import { connectApps, connectAppIds, connectRpc, feishuReadScope, type connectCard, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect";
 import { connectIcons } from "../shared/connect-icons";
 import { useAssistantData } from "./data";
 import { MailManagement, useMail } from "./mail-settings";
 import { messages } from "./strings";
-import { Button, ModalLoading, ModalText, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, ModalLoading, ModalText, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
 
 type Input = z.input<typeof connectRpc.input>;
 type Card = z.output<typeof connectCard>;
@@ -115,8 +115,7 @@ function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectSta
     };
     case "setup_required": return { title: t("connectSetup"), detail: t("connectDriveSetup"), controls: button(t("connectRecheck"), recheck, true) };
     case "connected": {
-      if (!card) return { title: t("connectConnectedTitle", labels), status: t("connectConnected"), controls:
-        button(t("connectDisconnect"), () => act({ action: "disconnect", app }), true) };
+      if (!card) return { title: t("connectConnectedTitle", labels), status: t("connectConnected") };
       if (app === "google-drive" && (!state.files?.length || (card.fileId && !state.files.includes(card.fileId)) || card.previousRevision === state.revision)) {
         const picker = state.picker;
         if (picker?.kind === "waiting" || picker?.kind === "starting") return present(theme, ui, app, picker, card);
@@ -128,8 +127,15 @@ function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectSta
         secondary: state.account, controls: !ui.resumed && button(t("connectContinue"),
           () => act({ action: "continue", card, revision: state.revision, locale: language })) };
     }
-    case "reauthorize": return { title: t("connectExpired", labels), status: t("connectReauthorizeStatus"),
-      detail: t("connectExpiredHint", labels), controls: button(t("connectReauthorize"), () => begin()) };
+    case "reauthorize": return app === "feishu-docs" ? {
+      title: t("connectFeishuLoginTitle"), detail: t("connectFeishuLoginHint", {
+        setup: "lark-cli config init --new --brand feishu", login: 'lark-cli auth login --scope "' + feishuReadScope + '"',
+      }),
+      controls: button(t("connectRecheck"), recheck),
+    } : {
+      title: t("connectExpired", labels), status: t("connectReauthorizeStatus"),
+      detail: t("connectExpiredHint", labels), controls: button(t("connectReauthorize"), () => begin()),
+    };
     case "permission": return { title: t("connectPermission", labels), status: t("connectReauthorizeStatus"),
       detail: t("connectPermissionHint"), controls: button(t("connectRecheck"), recheck) };
     case "cancelled":
@@ -150,6 +156,10 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   const data = useAssistantData();
   const mail = useMail({ data, id: "", hostId }, true, true);
   const [mailView, setMailView] = useState<"accounts" | "new" | null>(mailInitially ? "accounts" : null);
+  const [detailsApp, setDetailsApp] = useState<ConnectApp>();
+  const details = detailsApp && query.data?.[detailsApp];
+  const detailsOpen = !!detailsApp && details?.kind === "connected";
+  const { inset } = useUiMetrics();
   const count = mail.connections.filter(({ status }) => status === "ready").length;
   if (mailView) return <View style={{ gap: 8 }}>
     <MailManagement theme={theme} data={data} id="" hostId={hostId} startConnecting={mailView === "new"} onCatalogBack={() => setMailView(null)} />
@@ -157,7 +167,7 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   return <View testID="connect-overview">
     <View style={{ marginBottom: 8 }}><ModalText theme={theme} muted size="caption">{t("connectIntro")}</ModalText></View>
     {(query.isPending || mail.query.isPending) && <ModalLoading theme={theme} label={t("loading")} />}
-    {(ui.failed || query.isError || mail.query.isError) && <View style={wrapRow}>
+    {((ui.failed && !detailsOpen) || query.isError || mail.query.isError) && <View style={wrapRow}>
       <Status theme={theme} text={t("connectUnavailable")} />
       <Button theme={theme} quiet label={t("retry")} onPress={() => { void query.refetch(); void mail.query.refetch(); }} />
     </View>}
@@ -168,17 +178,10 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
       return <View key={app}>
         <ApplicationRow theme={theme} name={appName(app, t)} detail={t(connectApps[app].description)} icon={connectApps[app].icon}
           controls={<>{panel.status && state.kind !== "starting" && <StateLabel theme={theme} label={panel.status} ok={state.kind === "connected"} />}{panel.controls}
+            {state.kind === "connected" && <Button theme={theme} quiet label={t("connectDetails")}
+              accessibleLabel={t("connectAppDetails", { app: appName(app, t) })} onPress={() => setDetailsApp(app)} />}
             {state.kind !== "connected" && state.saved && <Button theme={theme} quiet label={t("connectDisconnect")}
               disabled={ui.busy} onPress={() => ui.act({ action: "disconnect", app })} />}</>} />
-        {state.kind === "connected" && <View style={{ marginTop: 16, padding: 16, gap: 8, borderWidth: 1,
-          borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
-          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-            <ModalText theme={theme} size="caption" muted>{t("connectAccount")}</ModalText><ModalText theme={theme} size="caption" strong wrap>{state.account || t("connectAccountUnavailable")}</ModalText>
-          </View>
-          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-            <ModalText theme={theme} size="caption" muted>{t("connectScopeLabel")}</ModalText><ModalText theme={theme} size="caption" strong>{t("connectScope")}</ModalText>
-          </View>
-        </View>}
         {panel.detail && <View accessibilityLiveRegion="polite" style={{ marginTop: 16, padding: 16, gap: 6, borderWidth: 1,
           borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
           <ModalText theme={theme} size="caption" strong wrap>{panel.title}</ModalText>
@@ -192,6 +195,26 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
           label={t(mail.connections.length ? "connectManageMail" : "connectAction")} icon={mail.connections.length > 0 ? "ChevronRight" : undefined}
           onPress={() => setMailView(mail.connections.length ? "accounts" : "new")} />
       </>} />}
+    {detailsApp && details?.kind === "connected" && <Modal open title={t("connectAppDetails", { app: appName(detailsApp, t) })}
+      onOpenChange={(open) => { if (!open) setDetailsApp(undefined); }}>
+      <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 8 }}>
+        <View style={{ padding: 16, gap: 8, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
+          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+            <ModalText theme={theme} muted>{t("connectAccount")}</ModalText>
+            <ModalText theme={theme} strong wrap>{details.account || t("connectAccountUnavailable")}</ModalText>
+          </View>
+          <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+            <ModalText theme={theme} muted>{t("connectScopeLabel")}</ModalText>
+            <ModalText theme={theme} strong wrap>{t("connectScope")}</ModalText>
+          </View>
+        </View>
+        {ui.error && ui.action?.action === "disconnect" && ui.action.app === detailsApp && <Status theme={theme} text={t("connectUnavailable")} />}
+        <ActionBar leading={<Button theme={theme} quiet label={t("connectDisconnect")} busy={ui.busy}
+          onPress={() => ui.act({ action: "disconnect", app: detailsApp }, { onSuccess: () => setDetailsApp(undefined) })} />}>
+          <Button theme={theme} quiet label={t("reviewClose")} onPress={() => setDetailsApp(undefined)} />
+        </ActionBar>
+      </Modal.Content>
+    </Modal>}
   </View>;
 }
 
