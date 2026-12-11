@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
+import { mockObsidianNetwork } from "./fixtures/obsidian-mcp.mjs";
 import { z } from "zod";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { createScheduleReportStore } from "../server/schedule-reports.ts";
@@ -173,7 +175,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     const agent = (await paseo.agents.ref(opened.agentId).refresh()).agent;
     const tool = opened.tools.find(({ name }) => name === "bot_connect");
     assert.ok(tool);
-    assert.doesNotThrow(() => z.toJSONSchema(tool.input));
+    assert.equal(ToolSchema.safeParse({ name: tool.name, inputSchema: z.toJSONSchema(tool.input) }).success, true);
     const connectRpc = handlers.get("connect-apps");
     const task = "Summarize the sample project plan in Notion.";
     const context = { agent, paseo, signal: new AbortController().signal };
@@ -196,6 +198,63 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal(sentConnectQueries[0].options.messageId, card.id);
     await connectRpc({ action: "disconnect", app: "notion" }, { paseo });
     assert.equal((await connectRpc({ action: "status", app: "notion" }, { paseo })).state.kind, "connect");
+  });
+
+  await t.test("Obsidian connects in the owning chat and writes only after confirmation", async (t) => {
+    const noProxy = process.env.no_proxy;
+    process.env.no_proxy = "127.0.0.1";
+    const { server: api, tool: obsidianTool, verify } = mockObsidianNetwork(t);
+    t.after(() => {
+      if (noProxy === undefined) delete process.env.no_proxy;
+      else process.env.no_proxy = noProxy;
+    });
+    const headers = { authorization: "Bearer fixture-obsidian-key" };
+    const checkKey = () => api.intercept({ path: "/", headers }).reply(200,
+      { service: "Obsidian Local REST API", authenticated: true, versions: { self: "5.6.0" } });
+    const agent = (await paseo.agents.ref(opened.agentId).refresh()).agent;
+    const context = { agent, paseo, signal: new AbortController().signal };
+    const tool = opened.tools.find(({ name }) => name === "bot_connect");
+    const rpc = (input) => handlers.get("connect-apps")(input, { paseo });
+    const review = (input) => handlers.get("obsidian-review")(input, { paseo });
+    const change = { operation: "create", path: "Demo.md", markdown: "# Demo" };
+    const write = { action: "stage-write", app: "obsidian", task: "Create the sample note.", change };
+    await tool.execute(write, context);
+    await turnAfter({ agent, turnId: "obsidian-connect", outcome: { kind: "completed" } }, { paseo });
+    const card = reportEntries.findLast(({ item }) => item.kind === "bot-connect-app").item.data;
+    assert.equal(card.app, "obsidian");
+    const connect = { action: "connect-obsidian", key: "fixture-obsidian-key", card: { ...card, agentId: agent.id } };
+    assert.equal((await rpc({ ...connect, card: { ...connect.card, agentId: "another-chat" } })).error, "CONNECT_UNAVAILABLE");
+    checkKey();
+    const connected = await rpc(connect);
+    assert.equal(connected.state.kind, "connected");
+    assert.doesNotMatch(JSON.stringify(connected), /fixture-obsidian-key/);
+    const resumed = await rpc({ action: "continue", card: connect.card, revision: connected.state.revision, locale: "en" });
+    assert.equal(resumed.resumed, true);
+    assert.match(sentConnectQueries.at(-1).text, /Stage any write for confirmation/);
+    assert.match(sentConnectQueries.at(-1).text, /Create the sample note/);
+
+    async function stage(turnId) {
+      assert.match((await tool.execute(write, context)).text, /awaiting confirmation/);
+      await turnAfter({ agent, turnId, outcome: { kind: "completed" } }, { paseo });
+      const { id } = reportEntries.findLast(({ item }) => item.kind === "bot-obsidian-review").item.data;
+      return { id, agentId: agent.id };
+    }
+    const cancelled = await stage("obsidian-cancel");
+    assert.deepEqual(await review({ ...cancelled, action: "cancel" }), { state: "cancelled" });
+    assert.deepEqual(await review({ ...cancelled, action: "confirm" }), { state: "cancelled" });
+
+    const pending = await stage("obsidian-write");
+    assert.deepEqual(await review({ ...pending, action: "status" }), { state: "pending" });
+    assert.deepEqual(await review({ ...pending, agentId: "another-chat", action: "confirm" }), {});
+    checkKey();
+    obsidianTool("fixture-obsidian-key", "vault_write", { path: "Demo.md", content: "# Demo", ifNoneMatch: "*" }, { body: { message: "OK", version: "v2" } });
+    const results = await Promise.all([review({ ...pending, action: "confirm" }), review({ ...pending, action: "confirm" })]);
+    assert.deepEqual(results, [{ state: "done" }, { state: "done" }]);
+
+    const stale = await stage("obsidian-disconnect");
+    await rpc({ action: "disconnect", app: "obsidian" });
+    assert.deepEqual(await review({ ...stale, action: "confirm" }), { state: "connection_changed" });
+    verify();
   });
 
   await t.test("private MCP requires a trusted chat binding and keeps approval changes scoped", async (t) => {

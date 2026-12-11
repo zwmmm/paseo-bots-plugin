@@ -25,7 +25,7 @@ test("authorization is only initiated by begin, and disconnect denies old caller
     ],
     read: async () => ({ source: "https://example.test/doc" }),
   };
-  const connect = createConnect(root, lifetime.signal, { "remote-mcp": adapter, "lark-cli": adapter });
+  const connect = createConnect(root, lifetime.signal, { "remote-mcp": adapter, "lark-cli": adapter, "apple-apps": adapter, obsidian: adapter });
   assert.equal((await connect.state("notion")).kind, "connect");
   assert.equal(launches, 0);
   assert.equal((await connect.begin("notion", "en")).kind, "waiting");
@@ -43,14 +43,13 @@ test("authorization is only initiated by begin, and disconnect denies old caller
   assert.equal(state.kind, "connected");
   assert.equal(state.account, "Test");
   assert.doesNotMatch(JSON.stringify(state), /private-token/);
-  assert.deepEqual((await connect.tools("notion")).map(({ name }) => name), ["notion-fetch"]);
-  await assert.rejects(connect.read("notion", "notion-delete", {}), /CONNECT_TOOL_DENIED/);
+  assert.deepEqual((await connect.tools("notion")).map(({ name }) => name), ["notion-fetch", "notion-delete"]);
   assert.deepEqual(await connect.read("notion", "notion-fetch", {}), { source: "https://example.test/doc" });
   await connect.disconnect("notion");
   await assert.rejects(connect.read("notion", "notion-fetch", {}), /CONNECT_UNAVAILABLE/);
 });
 
-test("the catalog checks prerequisites only on an explicit connect or recheck", async (t) => {
+test("the catalog lists current apps without probing provider prerequisites", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "connect-prerequisite-"));
   const lifetime = new AbortController();
   t.after(async () => { lifetime.abort(); await rm(root, { recursive: true, force: true }); });
@@ -60,27 +59,25 @@ test("the catalog checks prerequisites only on an explicit connect or recheck", 
   const adapter = {
     inspect: async ({ name }) => {
       checks.push(name);
-      if (name === "Google Drive") return "setup_required";
       return larkInstalled ? "ready" : "install_required";
     },
     authorize: () => assert.fail("These requests must not start authorization"),
   };
-  const connect = createConnect(root, lifetime.signal, { "remote-mcp": adapter, "lark-cli": adapter });
+  const connect = createConnect(root, lifetime.signal, { "remote-mcp": adapter, "lark-cli": adapter, "apple-apps": adapter, obsidian: adapter });
 
   assert.deepEqual(await connect.list(), {
-    "google-drive": { kind: "connect" }, notion: { kind: "connect" }, "feishu-docs": { kind: "connect" },
+    notion: { kind: "connect" }, "feishu-docs": { kind: "connect" }, "apple-apps": { kind: "connect" }, obsidian: { kind: "connect" },
   });
   assert.deepEqual(checks, []);
 
-  assert.equal((await connect.begin("google-drive", "en")).kind, "setup_required");
   assert.equal((await connect.begin("feishu-docs", "en")).kind, "install_required");
-  assert.deepEqual(checks, ["Google Drive", "Feishu Docs"]);
+  assert.deepEqual(checks, ["Feishu Docs"]);
 
   larkInstalled = true;
   assert.equal((await connect.list())["feishu-docs"].kind, "install_required");
-  assert.deepEqual(checks, ["Google Drive", "Feishu Docs"]);
+  assert.deepEqual(checks, ["Feishu Docs"]);
 
   assert.equal((await connect.recheck("feishu-docs")).kind, "connect");
   assert.equal((await connect.state("feishu-docs")).kind, "connect");
-  assert.deepEqual(checks, ["Google Drive", "Feishu Docs", "Feishu Docs"]);
+  assert.deepEqual(checks, ["Feishu Docs", "Feishu Docs"]);
 });

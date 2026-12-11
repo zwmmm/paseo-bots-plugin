@@ -2,6 +2,8 @@ import { createConnect } from "./server/connect";
 import { registerConnectAgent } from "./server/connect-agent";
 import { remoteMcpProvider } from "./server/connect-mcp";
 import { larkCliProvider } from "./server/connect-lark";
+import { appleAppsProvider } from "./server/connect-apple";
+import { obsidianProvider } from "./server/connect-obsidian";
 import { HOST_MAIL_SCOPE, MAIL_CARD_KIND, mailDraftInput, mailRecipients, mailboxManage, mailboxSearch, mailboxReference, mailboxMarkRead, type MailChange, type mailResponse } from "./shared/mail";
 import { createMailConnections, mailError } from "./server/mail-connections";
 import { createMailManagement } from "./server/mail-management";
@@ -106,7 +108,7 @@ export default function contribute(server: PluginServerContext) {
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const lifetime = new AbortController();
   const connectService = dataPath.then((path) => createConnect(path, lifetime.signal, {
-    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider,
+    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider, "apple-apps": appleAppsProvider, obsidian: obsidianProvider,
   }));
   const connectAgent = registerConnectAgent(server, dataPath, connectService, async (agent) => {
     if (!foregroundDelegationSource(agent) || hasDelegationMarkers(agent) || agent.labels?.["paseo.parent-agent-id"]) return false;
@@ -2489,7 +2491,7 @@ export default function contribute(server: PluginServerContext) {
     if (!scheduledBot && foregroundDelegationSource(identity) && !hasDelegationMarkers(identity) && await mcpOwner(identity)) {
       request.tools.push(connectAgent.tool);
       request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []),
-        "Use bot_connect for read-only Google Drive, Notion and Feishu Docs requests. Discover available tools with the user's original request before reading. Use the existing mailbox tools for email."];
+        "Use bot_connect for Notion, local Obsidian, and read-only Feishu Docs or macOS Apple apps requests. Stage Obsidian writes for user confirmation. Discover available tools with the user's original request before calling them. Use the existing mailbox tools for email accounts managed by Paseo."];
     }
     const delegated = Boolean(request.metadata[DELEGATION_TASK_KEY]);
     if (!scheduledBot && context?.paseo?.agents && request.reason === "resume") {

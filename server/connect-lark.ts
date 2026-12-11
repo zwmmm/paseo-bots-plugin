@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { feishuScopePolicyMessage } from "../shared/connect.ts";
 import { ConnectError, type ConnectCredential, type ConnectProvider } from "./connect-provider.ts";
 import { proxyEnvName, proxyUrlForHttp } from "./http-proxy.ts";
 
@@ -13,7 +14,7 @@ const larkReadTool = {
   inputSchema: { type: "object", properties: { url: { type: "string", format: "uri" } }, required: ["url"], additionalProperties: false },
 };
 const larkSearchTool = {
-  name: larkSearch, description: "Search Feishu Docs and Wiki by keyword with the current user’s permissions.",
+  name: larkSearch, description: "Search Feishu Docs and Wiki by keyword with the connected CLI identity.",
   inputSchema: { type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 500 } },
     required: ["query"], additionalProperties: false },
 };
@@ -37,6 +38,7 @@ function larkEnvironment() {
 }
 
 function classifyCli(diagnostic: string) {
+  if (diagnostic.includes(feishuScopePolicyMessage)) return new ConnectError("permission", feishuScopePolicyMessage);
   if (/proxyconnect|proxy authentication|proxy connection/i.test(diagnostic)) return new ConnectError("proxy_failed");
   if (/keychain|credential storage/i.test(diagnostic)) return new ConnectError("failed");
   if (/permission|forbidden|missing.scope|scope.*not granted|230002|99991672/i.test(diagnostic)) return new ConnectError("permission");
@@ -86,8 +88,8 @@ export function feishuDocumentLink(value: string) {
 const authStatus = z.object({
   identity: z.string(),
   identities: z.object({ user: z.object({
-    available: z.boolean(), openId: z.string().optional(), userName: z.string().optional(),
-  }) }),
+    available: z.boolean(), openId: z.string().optional(), userName: z.string().optional(), message: z.string().optional(),
+  }), bot: z.object({ available: z.boolean(), name: z.string().optional() }).optional() }),
 });
 
 async function cliSession(signal: AbortSignal) {
@@ -95,14 +97,19 @@ async function cliSession(signal: AbortSignal) {
   const path = await executable(env, signal);
   if (!path) return;
   const status = authStatus.parse(await run(path, ["auth", "status", "--json"], env, signal, 10_000));
-  const user = status.identities.user;
+  const { bot, user } = status.identities;
+  if (status.identity === "bot" && bot?.available) {
+    return { path, env, credential: { kind: "lark" as const, identity: "bot" as const, account: bot.name ?? "" } };
+  }
+  if (user.message === feishuScopePolicyMessage) throw new ConnectError("permission", user.message);
   if (status.identity !== "user" || !user.available || !user.openId) throw new ConnectError("reauthorize");
-  return { path, env, credential: { kind: "lark" as const, account: user.userName ?? "", userId: user.openId } };
+  return { path, env, credential: { kind: "lark" as const, identity: "user" as const, account: user.userName ?? "", userId: user.openId } };
 }
 
 async function connectedCli(credential: ConnectCredential, signal: AbortSignal) {
   const session = await cliSession(signal);
-  if (!session || credential.kind !== "lark" || credential.userId !== session.credential.userId) {
+  if (!session || credential.kind !== "lark" ||
+      credential.identity !== session.credential.identity || credential.userId !== session.credential.userId) {
     throw new ConnectError("reauthorize");
   }
   return session;
@@ -120,15 +127,16 @@ export const larkCliProvider: ConnectProvider = {
     return [larkSearchTool, larkReadTool];
   },
   async read(_app, credential, name, args, { signal }) {
-    const { path, env } = await connectedCli(credential, signal);
+    const { path, env, credential: { identity } } = await connectedCli(credential, signal);
     if (name === larkSearch) {
       const { query } = z.strictObject({ query: z.string().trim().min(1).max(500) }).parse(args);
-      return run(path, ["docs", "+search", "--as", "user", "--query=" + query, "--page-size", "15", "--json"], env, signal, 30_000);
+      return run(path, [identity === "bot" ? "drive" : "docs", "+search", "--as", identity, "--query=" + query,
+        "--page-size", "15", "--json"], env, signal, 30_000);
     }
     if (name !== larkTool) throw new Error("CONNECT_TOOL_DENIED");
     const { url } = z.strictObject({ url: z.url() }).parse(args);
     const source = feishuDocumentLink(url);
-    const data = await run(path, ["docs", "+fetch", "--as", "user", "--doc", source, "--doc-format", "markdown"], env, signal, 30_000);
+    const data = await run(path, ["docs", "+fetch", "--as", identity, "--doc", source, "--doc-format", "markdown"], env, signal, 30_000);
     return { source, data };
   },
 };

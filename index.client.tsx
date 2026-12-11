@@ -1,3 +1,5 @@
+import { ObsidianReview } from "./client/obsidian-review";
+import { obsidianReviewCard, obsidianReviewKind } from "./shared/obsidian";
 import { ConnectCard } from "./client/connect";
 import { connectCard, connectCardKind } from "./shared/connect";
 import { MAIL_CARD_KIND, mailCard } from "./shared/mail";
@@ -88,6 +90,10 @@ export default function contribute(client: PluginClientContext) {
     kind: connectCardKind, version: 1, schema: connectCard,
     Component: (props) => <QueryClientProvider client={cache}><ConnectCard {...props} /></QueryClientProvider>,
   });
+  const removeObsidianReview = client.addTimelineRenderer({
+    kind: obsidianReviewKind, version: 1, schema: obsidianReviewCard,
+    Component: (props) => <QueryClientProvider client={cache}><ObsidianReview {...props} /></QueryClientProvider>,
+  });
   const removeReview = client.addTimelineRenderer({
     kind: REVIEW_KIND, version: 1, schema: reviewRow, Component: reviews.Timeline,
   });
@@ -108,5 +114,5 @@ export default function contribute(client: PluginClientContext) {
   const removeMcpTimeline = client.addTimelineTransformer?.(privateMcpTimeline);
   const removeMcpAuth = client.addTimelineRenderer({ kind: privateMcpAuthKind, version: 1, schema: privateMcpAuth,
     Component: (props) => <QueryClientProvider client={cache}><PrivateMcpAuthNotice {...props} /></QueryClientProvider> });
-  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeConnect(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { disposed = true; removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeObsidianReview(); removeConnect(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

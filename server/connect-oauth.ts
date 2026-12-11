@@ -9,19 +9,8 @@ import { connectIcons } from "../shared/connect-icons.ts";
 
 type RemoteApp = Extract<ConnectDefinition, { provider: "remote-mcp" }>;
 type OAuthCredential = Extract<ConnectCredential, { kind: "oauth" }>;
-type Client = { id: string; secret?: string };
+type Client = { id: string };
 type OAuthFlow = { authorization: string; token: string; resource?: string; scope?: string; client: Client };
-
-export const driveFileId = z.string().regex(/^[A-Za-z0-9_-]{1,180}$/);
-const googleScope = "https://www.googleapis.com/auth/drive.file";
-const googleToken = "https://oauth2.googleapis.com/token";
-const googleAbout = "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)";
-
-export function googleClient() {
-  const id = process.env.PASEO_CONNECT_GOOGLE_CLIENT_ID?.trim();
-  const secret = process.env.PASEO_CONNECT_GOOGLE_CLIENT_SECRET?.trim();
-  return id && secret ? { id, secret } : undefined;
-}
 
 export async function connectFetch(url: string | URL, init: RequestInit = {}) {
   const timeout = AbortSignal.timeout(25_000);
@@ -56,11 +45,6 @@ function trustedUrl(value: string, origins: readonly string[]) {
 }
 
 async function oauthFlow(app: RemoteApp, redirect: string, signal: AbortSignal): Promise<OAuthFlow> {
-  if (app.oauth.kind === "google") {
-    const client = googleClient();
-    if (!client) throw new ConnectError("failed");
-    return { client, authorization: "https://accounts.google.com/o/oauth2/v2/auth", token: googleToken, scope: googleScope };
-  }
   const endpoint = new URL(app.endpoint);
   const resourceMetadata = new URL("/.well-known/oauth-protected-resource" + endpoint.pathname, endpoint);
   const metadata = z.object({
@@ -102,7 +86,6 @@ const tokenResponse = z.object({
 async function exchange(flow: Pick<OAuthFlow, "client" | "token" | "resource">, params: Record<string, string>, signal: AbortSignal) {
   const body = new URLSearchParams({ ...params, client_id: flow.client.id });
   if (flow.resource) body.set("resource", flow.resource);
-  if (flow.client.secret) body.set("client_secret", flow.client.secret);
   const response = await connectFetch(flow.token, { method: "POST", body, signal });
   if (!response.ok) {
     const problem: unknown = await response.json().catch(() => null);
@@ -145,7 +128,7 @@ img{display:block;object-fit:contain;margin:0 auto 12px}
 </style></head><body><main><div><img src="${connectIcons[app.icon]}" alt="" width="40" height="40"><h1>${title}</h1><p>${back}</p></div></main></body></html>`);
 }
 
-export async function authorizeRemote(app: RemoteApp, { signal, locale, pick, onUrl, commit }: AuthorizationContext,
+export async function authorizeRemote(app: RemoteApp, { signal, locale, onUrl, commit }: AuthorizationContext,
   identify: (credential: OAuthCredential) => Promise<string | undefined>) {
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
@@ -182,7 +165,6 @@ export async function authorizeRemote(app: RemoteApp, { signal, locale, pick, on
       client_id: flow.client.id, redirect_uri: redirect, response_type: "code", state,
       code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       ...(flow.scope && { scope: flow.scope }), ...(flow.resource && { resource: flow.resource }),
-      ...(app.oauth.kind === "google" && { access_type: "offline", prompt: "consent", ...(pick && { trigger_onepick: "true", allow_multiple: "true" }) }),
     }).toString();
     signal.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
@@ -195,19 +177,11 @@ export async function authorizeRemote(app: RemoteApp, { signal, locale, pick, on
             const code = searchParams.get("code");
             if (searchParams.get("error") === "access_denied") throw new ConnectError("cancelled");
             if (!code || searchParams.has("error")) throw new ConnectError("failed");
-            const ids = pick ? z.array(driveFileId).min(1).max(100).safeParse(searchParams.get("picked_file_ids")?.split(",")) : undefined;
-            if (ids && !ids.success) throw new ConnectError("cancelled");
             const { account, identity, ...token } = await exchange(flow, { grant_type: "authorization_code", code,
               redirect_uri: redirect, code_verifier: verifier }, signal);
-            let label = account ?? "";
-            if (app.oauth.kind === "google") {
-              const { user } = z.object({ user: z.object({ emailAddress: z.email() }) }).parse(await json(googleAbout,
-                { signal, headers: { Authorization: "Bearer " + token.accessToken } }));
-              label = user.emailAddress;
-            }
-            const credential: OAuthCredential = { kind: "oauth", ...token, account: label, identity,
-              clientId: flow.client.id, tokenEndpoint: flow.token, ...(ids?.success && { files: [...new Set(ids.data)] }) };
-            if (!label) credential.account = await identify(credential) ?? "";
+            const credential: OAuthCredential = { kind: "oauth", ...token, account: account ?? "", identity,
+              clientId: flow.client.id, tokenEndpoint: flow.token };
+            if (!credential.account) credential.account = await identify(credential) ?? "";
             await commit(credential);
             authorizationPage(response, app, locale, "connected");
             resolve();
@@ -229,11 +203,8 @@ export async function authorizeRemote(app: RemoteApp, { signal, locale, pick, on
 
 export async function refreshRemote(app: RemoteApp, credential: OAuthCredential, signal: AbortSignal): Promise<OAuthCredential> {
   if (!credential.refreshToken || !credential.tokenEndpoint) throw new ConnectError("reauthorize");
-  const google = app.oauth.kind === "google";
-  const client = google ? googleClient() : { id: credential.clientId };
-  if (!client || client.id !== credential.clientId) throw new ConnectError("reauthorize");
-  const token = google ? googleToken : trustedUrl(credential.tokenEndpoint, app.oauth.origins);
-  const next = await exchange({ client, token, ...(!google && { resource: app.endpoint }) },
+  const token = trustedUrl(credential.tokenEndpoint, app.oauth.origins);
+  const next = await exchange({ client: { id: credential.clientId }, token, resource: app.endpoint },
     { grant_type: "refresh_token", refresh_token: credential.refreshToken }, signal);
   return { ...credential, accessToken: next.accessToken, expiresAt: next.expiresAt,
     refreshToken: next.refreshToken ?? credential.refreshToken };
