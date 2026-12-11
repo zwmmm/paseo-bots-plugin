@@ -1,3 +1,7 @@
+import { createConnect } from "./server/connect";
+import { registerConnectAgent } from "./server/connect-agent";
+import { remoteMcpProvider } from "./server/connect-mcp";
+import { larkCliProvider } from "./server/connect-lark";
 import { HOST_MAIL_SCOPE, MAIL_CARD_KIND, mailDraftInput, mailRecipients, mailboxManage, mailboxSearch, mailboxReference, mailboxMarkRead, type MailChange, type mailResponse } from "./shared/mail";
 import { createMailConnections, mailError } from "./server/mail-connections";
 import { createMailManagement } from "./server/mail-management";
@@ -101,6 +105,13 @@ export default function contribute(server: PluginServerContext) {
   const hostCache = dataPath.then(createHostCache);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const lifetime = new AbortController();
+  const connectService = dataPath.then((path) => createConnect(path, lifetime.signal, {
+    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider,
+  }));
+  const connectAgent = registerConnectAgent(server, dataPath, connectService, async (agent) => {
+    if (!foregroundDelegationSource(agent) || hasDelegationMarkers(agent) || agent.labels?.["paseo.parent-agent-id"]) return false;
+    return Boolean(await mcpOwner(agent));
+  });
   const mcpStdio = createPrivateMcpStdio(lifetime.signal);
   const mcpLaunchQueue = createSerialQueue();
   let mcpHttp: ReturnType<typeof startPrivateMcpHttp> | undefined;
@@ -2286,12 +2297,18 @@ export default function contribute(server: PluginServerContext) {
     });
   const manageMailbox = defineAgentTool({
     name: "mailbox_manage",
-    description: "Use Paseo Mailbox to add, set up or connect a new email account. Pass action connect and the email address if known, even if credentials have not been provided. The tool shows a secure connection form directly in this conversation. The form is in the turn details when the turn is collapsed. It offers sending setup after a successful connection. Ask the user to enter credentials only in the form. Use action list for connected accounts. Renaming, reconnecting and removing accounts prepare a card for the user to review. " + mailboxFailureGuidance,
+    description: "Use Paseo Mailbox to add, set up or connect a new email account. Pass action connect and the email address if known, even if credentials have not been provided. A secure connection card appears in this conversation when the turn ends. It offers sending setup after a successful connection. Ask the user to enter credentials only in the form. Use action list for connected accounts. Renaming, reconnecting and removing accounts prepare a card for the user to review. " + mailboxFailureGuidance,
     input: mailboxManage,
     async execute(input, { agent, paseo }) {
       try {
         if (input.action === "connect") {
-          const result = { draftId: randomUUID(), status: "awaiting_confirmation", ...(input.address && { address: input.address }) };
+          const draftId = randomUUID();
+          const result = { draftId, status: "awaiting_confirmation", ...(input.address && { address: input.address }) };
+          if (foregroundDelegationSource(agent) && !hasDelegationMarkers(agent) && await mcpOwner(agent)) {
+            connectAgent.publishAfterTurn(agent.id, { type: "plugin", id: draftId, kind: MAIL_CARD_KIND, version: 1,
+              data: { kind: "connect", id: draftId, ...(input.address && { address: input.address }) } });
+            return { text: JSON.stringify(result) };
+          }
           return { text: JSON.stringify(result), structuredContent: result };
         }
         if (input.action === "list") {
@@ -2469,6 +2486,11 @@ export default function contribute(server: PluginServerContext) {
       request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []), delegationGuidance, botDiscoveryGuidance];
     }
     if (!bot) return request;
+    if (!scheduledBot && foregroundDelegationSource(identity) && !hasDelegationMarkers(identity) && await mcpOwner(identity)) {
+      request.tools.push(connectAgent.tool);
+      request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []),
+        "Use bot_connect for read-only Google Drive, Notion and Feishu Docs requests. Discover available tools with the user's original request before reading. Use the existing mailbox tools for email."];
+    }
     const delegated = Boolean(request.metadata[DELEGATION_TASK_KEY]);
     if (!scheduledBot && context?.paseo?.agents && request.reason === "resume") {
       const { paseo } = context;
@@ -2843,6 +2865,7 @@ export default function contribute(server: PluginServerContext) {
     notify();
   });
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
+    await connectAgent.publish(paseo, agent.id).catch(() => console.warn("Could not publish the app connection card"));
     const mcpSession = mcpSessions.get(agent.id);
     if (mcpSession && !mcpSession.applied && outcome.kind === "completed") {
       mcpSession.applied = true;

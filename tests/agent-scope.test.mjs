@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { createScheduleReportStore } from "../server/schedule-reports.ts";
 import { createStore } from "../server/store.ts";
@@ -62,6 +64,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   }
   let opened;
   const reportEntries = [];
+  const sentConnectQueries = [];
   let mcpTurnItem = { type: "user_message", text: "Please edit my MCP server." };
   const createdWorkspaces = [];
   const workspace = { id: "wks-1", agents: { async create({ agentId, metadata }) {
@@ -94,6 +97,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     agents: {
       ref: (id) => ({
         id,
+        send: async (text, options) => { sentConnectQueries.push({ id, text, options }); },
         setMetadata: async (patch) => { metadataUpdates.push({ id, patch }); },
         refresh: async () => ({ agent: { id, cwd, workspaceId: workspace.id, background: false, parentAgentId: null, metadata, activeTurn: { turnId: "mcp-user-turn" } } }),
         timeline: {
@@ -158,6 +162,41 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   assert.deepEqual(createdWorkspaces, [{ kind: "directory", path: cwd, projectId: "project" }]);
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));
   assert.ok(!opened.tools.some(({ name }) => name === "bot_memory"));
+
+  await t.test("Connect only admits Bot chats and resumes the same validated request once", async () => {
+    const ordinary = request("ordinary-connect", {}, { cwd: join(home, "project"), workspaceId: "project-workspace" });
+    await open({ request: ordinary }, { paseo });
+    assert.ok(!ordinary.tools.some(({ name }) => name === "bot_connect"));
+    const sameDirectory = request("ordinary-same-directory", {}, { workspaceId: "different-workspace" });
+    await open({ request: sameDirectory }, { paseo });
+    assert.ok(!sameDirectory.tools.some(({ name }) => name === "bot_connect"));
+    const agent = (await paseo.agents.ref(opened.agentId).refresh()).agent;
+    const tool = opened.tools.find(({ name }) => name === "bot_connect");
+    assert.ok(tool);
+    assert.doesNotThrow(() => z.toJSONSchema(tool.input));
+    const connectRpc = handlers.get("connect-apps");
+    const task = "Summarize the sample project plan in Notion.";
+    const context = { agent, paseo, signal: new AbortController().signal };
+    await tool.execute({ action: "discover", app: "notion", task }, context);
+    await turnAfter({ agent, turnId: "connect-turn", outcome: { kind: "completed" } }, { paseo });
+    const card = reportEntries.findLast(({ item }) => item.kind === "bot-connect-app").item.data;
+    const directory = join(home, "plugin-data", "personal-assistants", "connect");
+    const revision = randomUUID();
+    await writeFile(join(directory, "notion.json"), JSON.stringify({ revision,
+      credential: { kind: "oauth", account: "Example team", clientId: "sample", accessToken: "fixture" },
+    }), { mode: 0o600 });
+    const input = { action: "continue", card: { ...card, agentId: agent.id }, revision, locale: "en" };
+    assert.equal((await connectRpc({ ...input, revision: randomUUID() }, { paseo })).error, "CONNECT_UNAVAILABLE");
+    assert.equal((await connectRpc({ ...input, card: { ...input.card, agentId: "copied-card" } }, { paseo })).error, "CONNECT_UNAVAILABLE");
+    assert.equal((await connectRpc(input, { paseo })).resumed, true);
+    assert.equal((await connectRpc(input, { paseo })).resumed, true);
+    assert.equal(sentConnectQueries.length, 1);
+    assert.equal(sentConnectQueries[0].id, agent.id);
+    assert.match(sentConnectQueries[0].text, /Summarize the sample project plan in Notion\.$/);
+    assert.equal(sentConnectQueries[0].options.messageId, card.id);
+    await connectRpc({ action: "disconnect", app: "notion" }, { paseo });
+    assert.equal((await connectRpc({ action: "status", app: "notion" }, { paseo })).state.kind, "connect");
+  });
 
   await t.test("private MCP requires a trusted chat binding and keeps approval changes scoped", async (t) => {
     const oldNoProxy = process.env.no_proxy;

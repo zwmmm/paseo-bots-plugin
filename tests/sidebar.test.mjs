@@ -80,7 +80,7 @@ const stubs = {
     SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
   },
   "react-native": { Platform: { OS: "web" }, useWindowDimensions: () => ({ width: 1440, height: 960 }),
-    View: element("div"), Text: element("span"), ActivityIndicator: element("span"),
+    View: element("div"), Text: element("span"), Image: element("img"), ActivityIndicator: element("span"),
     Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } }, ValueXY: class {} },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     Pressable: ({ onPress, ...props }) => {
@@ -121,7 +121,7 @@ test("registers the assistant list in the default sidebar", () => {
   });
   contribute(client);
   assert.deepEqual(registered, [["addSidebarHeaderItem", "assistants"], ["addSettingsScreen", "approvals"],
-    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"], ["addTimelineTransformer", "mail-connection-card"],
+    ["addScreen", "open-chat"], ["addTimelineRenderer", "bot-schedule-result"], ["addTimelineRenderer", "bot-mail-card"], ["addTimelineRenderer", "bot-connect-app"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"], ["addTimelineTransformer", "mail-connection-card"],
     ["addTimelineTransformer", "private-mcp-authentication"], ["addTimelineRenderer", "private-mcp-authentication"]]);
 });
 

@@ -7,7 +7,7 @@ import { messages } from "./strings";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useAssistantData } from "./data";
-import { MailManagement } from "./mail-settings";
+import { ConnectSettings } from "./connect";
 import { ActionBar, Button, Field, ModalText, Muted, Status, wrapRow, useUiMetrics, ModalLoading } from "./ui";
 
 type GeneralValues = z.output<typeof approvalSettings.schema>;
@@ -94,10 +94,10 @@ export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: 
       {[false, true].map((value) => <Pressable key={String(value)} accessibilityRole="tab"
         accessibilityState={{ selected: mail === value }} onPress={() => setMail(value)}
         style={{ minHeight: target, justifyContent: "center", padding: 8, borderRadius: 8, backgroundColor: mail === value ? theme.colors.surface2 : "transparent" }}>
-        <ModalText theme={theme} strong={mail === value}>{t(value ? "mailManage" : "pluginBasics")}</ModalText>
+        <ModalText theme={theme} strong={mail === value}>{t(value ? "connectApps" : "pluginBasics")}</ModalText>
       </Pressable>)}
     </View>
-    <View role="tabpanel">{mail ? <MailManagement theme={theme} data={data} hostId={host.id} id="" />
+    <View role="tabpanel">{mail ? <ConnectSettings key={host.id + String(mailInitially)} theme={theme} hostId={host.id} mailInitially={!!mailInitially} />
       : <GeneralSettings key={host.id} {...props} />}</View>
   </View>;
 }
