@@ -2,7 +2,7 @@ import { createConnect } from "./server/connect";
 import { registerConnectAgent } from "./server/connect-agent";
 import { remoteMcpProvider } from "./server/connect-mcp";
 import { larkCliProvider } from "./server/connect-lark";
-import { appleAppsProvider } from "./server/connect-apple";
+import { createAppleAppsProvider } from "./server/connect-apple";
 import { obsidianProvider } from "./server/connect-obsidian";
 import { HOST_MAIL_SCOPE, MAIL_CARD_KIND, mailDraftInput, mailRecipients, mailboxManage, mailboxSearch, mailboxReference, mailboxMarkRead, type MailChange, type mailResponse } from "./shared/mail";
 import { createMailConnections, mailError } from "./server/mail-connections";
@@ -107,6 +107,11 @@ export default function contribute(server: PluginServerContext) {
   const hostCache = dataPath.then(createHostCache);
   const memoriesReady = Promise.all([dataPath, ready]).then(([path, store]) => createMemoryStore(path, store));
   const lifetime = new AbortController();
+  const appleAppsProvider = createAppleAppsProvider(() => withLocalDaemon(async (client) => {
+    const installation = (await client.listPlugins()).find(({ id }) => id === "personal-assistants");
+    if (!installation) throw new Error("CONNECT_APPLE_NOT_INSTALLED");
+    return installation.path;
+  }));
   const connectService = dataPath.then((path) => createConnect(path, lifetime.signal, {
     "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider, "apple-apps": appleAppsProvider, obsidian: obsidianProvider,
   }));

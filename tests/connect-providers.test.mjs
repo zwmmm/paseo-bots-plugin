@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,7 +13,7 @@ import { createConnect } from "../server/connect.ts";
 import { remoteMcpProvider } from "../server/connect-mcp.ts";
 import { larkCliProvider } from "../server/connect-lark.ts";
 import { obsidianProvider } from "../server/connect-obsidian.ts";
-import { appleAppsProvider } from "../server/connect-apple.ts";
+import { createAppleAppsProvider } from "../server/connect-apple.ts";
 
 async function stateWhere(connect, app, predicate) {
   for (let i = 0; i < 100; i++) {
@@ -34,7 +35,8 @@ async function sandbox(t) {
   const lifetime = new AbortController();
   t.after(async () => { lifetime.abort(); await rm(root, { recursive: true, force: true }); });
   return { root, signal: lifetime.signal, connect: createConnect(root, lifetime.signal, {
-    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider, "apple-apps": appleAppsProvider, obsidian: obsidianProvider,
+    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider,
+    "apple-apps": createAppleAppsProvider(async () => fileURLToPath(new URL("..", import.meta.url))), obsidian: obsidianProvider,
   }) };
 }
 
@@ -160,7 +162,10 @@ test("Notion authorizes, refreshes credentials, and calls advertised MCP tools",
 });
 
 test("Apple apps checks the host and exposes read tools after an explicit connection", async (t) => {
-  const { connect } = await sandbox(t);
+  const { root, connect } = await sandbox(t);
+  const cwd = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(cwd));
   const app = "apple-apps";
   assert.equal((await connect.list())[app].kind, "connect");
   if (process.platform !== "darwin") {
