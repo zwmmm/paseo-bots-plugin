@@ -15,12 +15,11 @@ import { ActionBar, Button, Field, ModalLoading, ModalText, Status, UiMetrics, u
 type Input = z.input<typeof connectRpc.input>;
 type Card = z.output<typeof connectCard>;
 type Translate = ReturnType<typeof useAssistantData>["t"];
-type IconId = keyof typeof connectIcons | "obsidian";
+type IconId = keyof typeof connectIcons;
 const installUrl = connectApps["feishu-docs"].installUrl;
 const obsidianInstall = "https://community.obsidian.md/plugins/obsidian-local-rest-api";
 
 export function ConnectIcon({ icon, size }: { icon: IconId; size: number }) {
-  if (icon === "obsidian") return <Icon name="Gem" size={size} color="#9275df" />;
   return <Image accessibilityIgnoresInvertColors accessible={false} source={{ uri: connectIcons[icon] }}
     resizeMode="contain" style={{ width: size, height: size, flexShrink: 0 }} />;
 }
