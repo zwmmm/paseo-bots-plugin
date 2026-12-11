@@ -36,12 +36,14 @@ export default function contribute(client: PluginClientContext) {
   const { cache, disconnect } = connectAssistantHost(client);
   const reviews = installReviews(client, cache);
   const removeShortcuts = registerBotShortcuts(client);
+  const openPluginSettings = typeof client.openSettings === "function" ? () => client.openSettings("approvals") : undefined;
   function Sidebar(props: PluginSidebarItemProps) {
     const compact = props.layout.compact || props.layout.platform !== "web";
     const reviewScopes = reviews.useScopes() ?? undefined;
     return <QueryClientProvider client={cache}>
       <UiMetrics compact={compact}>{compact && <CompactDelegationComposer />}<AssistantSidebar key={props.host.id} {...props}
-        reviewScopes={reviewScopes} shortcutsEnabled={Boolean(removeShortcuts)} /></UiMetrics>
+        reviewScopes={reviewScopes} shortcutsEnabled={Boolean(removeShortcuts)}
+        onOpenPluginSettings={openPluginSettings} /></UiMetrics>
     </QueryClientProvider>;
   }
 
@@ -49,12 +51,12 @@ export default function contribute(client: PluginClientContext) {
   let mailRequested = false;
   let disposed = false;
   let removeSettingsNavigation: (() => void) | undefined;
-  if (typeof client.openSettings === "function") {
+  if (openPluginSettings) {
     void client.paseo.hosts.list().then(({ self }) => {
       if (disposed) return;
       removeSettingsNavigation = setMailSettingsNavigation(self.serverId, () => {
         mailRequested = true;
-        client.openSettings("approvals");
+        openPluginSettings();
       });
     }).catch(() => undefined);
   }

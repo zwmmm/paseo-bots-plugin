@@ -7,7 +7,8 @@ const oauthCredential = z.object({
   identity: z.object({ workspace: z.string(), user: z.string() }).optional(),
   expiresAt: z.number().optional(), files: z.array(z.string()).optional(),
 });
-const larkCredential = z.object({ kind: z.literal("lark"), account: z.string(), directory: z.uuid() });
+const larkSession = z.object({ kind: z.literal("lark"), account: z.string(), userId: z.string().min(1) });
+const larkCredential = larkSession.partial({ userId: true });
 export const connectCredential = z.discriminatedUnion("kind", [oauthCredential, larkCredential]);
 export type ConnectCredential = z.infer<typeof connectCredential>;
 
@@ -22,14 +23,19 @@ export type AuthorizationContext = ProviderContext & {
   onUrl(url: string): void;
   commit(credential: ConnectCredential): Promise<void>;
 };
-export interface ConnectProvider {
+export type ConnectProvider = {
   inspect(app: ConnectDefinition, context: ProviderContext): Promise<"ready" | "install_required" | "setup_required">;
-  authorize(app: ConnectDefinition, context: AuthorizationContext): Promise<void>;
   tools(app: ConnectDefinition, credential: ConnectCredential, context: ProviderContext): Promise<DiscoveredTool[]>;
   read(app: ConnectDefinition, credential: ConnectCredential, name: string, args: ConnectArgs, context: ProviderContext): Promise<unknown>;
   refresh?(app: ConnectDefinition, credential: ConnectCredential, context: ProviderContext): Promise<ConnectCredential>;
   dispose?(credential: ConnectCredential, context: ProviderContext): Promise<void>;
-}
+} & ({
+  authorize(app: ConnectDefinition, context: AuthorizationContext): Promise<void>;
+  readSession?: never;
+} | {
+  authorize?: never;
+  readSession(context: ProviderContext): Promise<z.infer<typeof larkSession> | "install_required">;
+});
 
 export class ConnectError extends Error {
   readonly state: "cancelled" | "failed" | "permission" | "proxy_failed" | "reauthorize";

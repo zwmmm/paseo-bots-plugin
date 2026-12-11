@@ -192,32 +192,63 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
   mock.assertNoPendingInterceptors();
 });
 
-test("Feishu uses the isolated CLI config and fixed read-only argv", async (t) => {
-  const { root, signal } = await sandbox(t);
+test("Feishu connects to the host CLI login and only dispatches read-only commands", async (t) => {
+  const { root, connect } = await sandbox(t);
   const path = join(root, "lark-cli");
+  const terminalConfig = join(root, "terminal-cli");
+  const commands = join(root, "commands");
+  const identity = join(root, "identity");
   override(t, "PASEO_CONNECT_LARK_CLI", path);
+  override(t, "LARKSUITE_CLI_CONFIG_DIR", terminalConfig);
   override(t, "https_proxy", "http://localhost:8888");
   override(t, "no_proxy", "127.0.0.1");
   override(t, "PASEO_CONNECT_GOOGLE_CLIENT_SECRET", "never-forward");
-  const app = connectApps["feishu-docs"];
-  const context = { root, signal };
-  assert.equal(await larkCliProvider.inspect(app, context), "install_required");
+  await writeFile(identity, "bot");
   await writeFile(path, `#!${process.execPath}
-if (process.argv[2] === "--version") console.log("lark-cli version 1.0.101");
-else console.log(JSON.stringify({ args: process.argv.slice(2), config: process.env.LARKSUITE_CLI_CONFIG_DIR,
-  home: process.env.HOME, tokenDir: process.env.LARKSUITE_CLI_DATA_DIR, proxy: process.env.HTTPS_PROXY, exclude: process.env.NO_PROXY, forwardedSecret: !!process.env.PASEO_CONNECT_GOOGLE_CLIENT_SECRET }));
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + "\\n");
+if (args[0] === "--version") console.log("lark-cli version 1.0.101");
+else if (args.join(" ") === "auth status --json") {
+  const user = fs.readFileSync(${JSON.stringify(identity)}, "utf8");
+  console.log(JSON.stringify({ identity: user === "bot" ? "bot" : "user", appId: "private-app",
+    identities: { user: user === "bot" ? { available: false } : { available: true, openId: user, userName: "Demo" } } }));
+} else if (args[0] === "docs") {
+  console.log(JSON.stringify({ args, config: process.env.LARKSUITE_CLI_CONFIG_DIR, proxy: process.env.HTTPS_PROXY,
+    exclude: process.env.NO_PROXY, forwardedSecret: !!process.env.PASEO_CONNECT_GOOGLE_CLIENT_SECRET }));
+} else process.exit(2);
 `, { mode: 0o700 });
-  assert.equal(await larkCliProvider.inspect(app, context), "ready");
-  const credential = { kind: "lark", account: "Demo", directory: "11111111-1111-4111-8111-111111111111" };
-  const result = await larkCliProvider.read(app, credential, "read_feishu_document", { url: "https://demo.feishu.cn/docx/demo?tracking=yes" }, context);
+
+  const app = "feishu-docs";
+  assert.equal((await connect.list())[app].kind, "connect");
+  await assert.rejects(readFile(commands), { code: "ENOENT" });
+  assert.equal((await connect.begin(app, "zh")).kind, "reauthorize");
+  await writeFile(identity, "ou_test");
+  const connected = await connect.recheck(app);
+  assert.equal(connected.kind, "connected");
+  assert.equal(connected.account, "Demo");
+  assert.equal((await connect.recheck(app)).revision, connected.revision);
+  assert.doesNotMatch(await readFile(join(root, "connect", app + ".json"), "utf8"), /private-app/);
+  assert.deepEqual((await connect.tools(app)).map(({ name }) => name), ["search_feishu_documents", "read_feishu_document"]);
+
+  const result = await connect.read(app, "read_feishu_document", { url: "https://demo.feishu.cn/docx/demo?tracking=yes" });
   assert.deepEqual(result.data, {
     args: ["docs", "+fetch", "--as", "user", "--doc", "https://demo.feishu.cn/docx/demo", "--doc-format", "markdown"],
-    config: join(root, "lark", credential.directory), home: join(root, "lark", credential.directory, "home"),
-    tokenDir: join(root, "lark", credential.directory, "data"), proxy: "http://localhost:8888", exclude: "127.0.0.1", forwardedSecret: false,
+    config: terminalConfig, proxy: "http://localhost:8888", exclude: "127.0.0.1", forwardedSecret: false,
   });
-  const search = await larkCliProvider.read(app, credential, "search_feishu_documents", { query: "--unsafe; arbitrary text" }, context);
+  const search = await connect.read(app, "search_feishu_documents", { query: "--unsafe; arbitrary text" });
   assert.deepEqual(search.args, ["docs", "+search", "--as", "user", "--query=--unsafe; arbitrary text", "--page-size", "15", "--json"]);
-  await assert.rejects(larkCliProvider.read(app, credential, "read_feishu_document", { url: "https://feishu.cn.example.test/docx/demo" }, context), /CONNECT_INVALID_ARGUMENTS/);
+  await assert.rejects(connect.read(app, "read_feishu_document", { url: "https://feishu.cn.example.test/docx/demo" }), /CONNECT_INVALID_ARGUMENTS/);
+  await writeFile(identity, "ou_different_user");
+  await assert.rejects(connect.tools(app), /reauthorize/);
+  assert.equal((await connect.state(app)).kind, "reauthorize");
+  const reconnected = await connect.recheck(app);
+  assert.equal(reconnected.kind, "connected");
+  assert.notEqual(reconnected.revision, connected.revision);
+  await connect.disconnect(app);
+  assert.equal((await connect.state(app)).kind, "connect");
+  assert.equal(await readFile(identity, "utf8"), "ou_different_user");
+  assert.doesNotMatch(await readFile(commands, "utf8"), /"login"|"logout"|"config"/);
 });
 
 test("a localhost exclusion bypasses a failing HTTP proxy while external provider traffic reports it", async (t) => {

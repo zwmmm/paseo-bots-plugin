@@ -126,7 +126,10 @@ export function registerConnectAgent(server: PluginServerContext, root: Promise<
           return { text: result.length <= 120_000 ? result : result.slice(0, 120_000) + "\n[Result truncated]" };
         } catch (error) {
           if (error instanceof ConnectError && ["reauthorize", "permission"].includes(error.state)) return await card(error.state === "permission");
-          if (error instanceof Error && canRetry.has(error.message)) return { isError: true, text: error.message };
+          if (error instanceof Error && canRetry.has(error.message)) {
+            if (error.message === "CONNECT_UNAVAILABLE" && (await connect.state(app)).kind !== "connected") return await card();
+            return { isError: true, text: error.message };
+          }
           if (error instanceof ConnectError && error.state === "proxy_failed") return { isError: true, text: "CONNECT_PROXY_FAILED" };
           throw error;
         }

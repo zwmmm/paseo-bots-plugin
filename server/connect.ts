@@ -14,7 +14,7 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
   const directory = join(root, "connect");
   const queue = createKeyedSerialQueue<ConnectApp>();
   const attempts = new Map<ConnectApp, Attempt>();
-  const feedback = new Map<ConnectApp, ConnectAttempt>();
+  const feedback = new Map<ConnectApp, Exclude<ConnectState, { kind: "connected" }>>();
   const pickerFeedback = new Map<ConnectApp, ConnectAttempt>();
   const leases = new Map<ConnectApp, AbortController>();
   function resolve(id: ConnectApp) {
@@ -30,19 +30,29 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
       ...(record.credential.kind === "oauth" && { files: record.credential.files }), ...(picker && { picker }) };
   }
   async function state(id: ConnectApp): Promise<ConnectState> {
-    const { app, provider, file } = resolve(id);
+    const { file } = resolve(id);
     const pending = attempts.get(id);
     const record = await saved(file);
     const stored = record ? { saved: true } : {};
     if (pending && !pending.keepConnection) return { ...pending.state, ...stored };
-    const prerequisite = await provider.inspect(app, { root: directory, signal: lifetime });
-    if (prerequisite !== "ready") return { kind: prerequisite, ...stored };
     const last = feedback.get(id);
     if (last) return { ...last, ...stored };
     if (!record) return { kind: "connect" };
+    if (record.credential.kind === "lark" && !record.credential.userId) return { kind: "reauthorize", saved: true };
     if (record.credential.kind === "oauth" && record.credential.expiresAt !== undefined &&
         record.credential.expiresAt <= Date.now() && !record.credential.refreshToken) return { kind: "reauthorize", saved: true };
     return publicState(record, pending?.state ?? pickerFeedback.get(id));
+  }
+  async function checkPrerequisites(id: ConnectApp) {
+    const { app, provider } = resolve(id);
+    const result = await provider.inspect(app, { root: directory, signal: lifetime });
+    if (result !== "ready") {
+      feedback.set(id, { kind: result });
+      return false;
+    }
+    const last = feedback.get(id)?.kind;
+    if (last === "install_required" || last === "setup_required") feedback.delete(id);
+    return true;
   }
   function invalidateLease(id: ConnectApp) {
     leases.get(id)?.abort();
@@ -74,13 +84,34 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
       return state(id);
     });
   }
+  async function attachSession(id: ConnectApp, readSession: NonNullable<ConnectProvider["readSession"]>) {
+    const { file } = resolve(id);
+    try {
+      const credential = await readSession({ root: directory, signal: lifetime });
+      if (credential === "install_required") {
+        feedback.set(id, { kind: "install_required" });
+      } else {
+        const previous = await saved(file);
+        const sameUser = previous?.credential.kind === "lark" && previous.credential.userId === credential.userId;
+        if (!sameUser || previous.credential.account !== credential.account) {
+          await writeJson(file, { revision: sameUser ? previous.revision : randomUUID(), credential }, { flush: true, signal: lifetime });
+        }
+        if (!sameUser) invalidateLease(id);
+        feedback.delete(id);
+      }
+    } catch (error) {
+      feedback.set(id, { kind: error instanceof ConnectError ? error.state : "failed" });
+    }
+    return state(id);
+  }
   function begin(id: ConnectApp, locale: ConnectLocale, pick = false) {
     return queue(id)(async () => {
       const { app, provider, file } = resolve(id);
+      if (attempts.has(id) || (pick && !("oauth" in app && app.oauth.kind === "google"))) return state(id);
+      if (provider.readSession) return attachSession(id, provider.readSession);
+      if (!await checkPrerequisites(id)) return state(id);
       const current = await state(id);
-      if (attempts.has(id) || current.kind === "install_required" ||
-        current.kind === "setup_required" || (current.kind === "connected" && !pick)) return current;
-      if (pick && !("oauth" in app && app.oauth.kind === "google")) return current;
+      if (current.kind === "connected" && !pick) return current;
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal, AbortSignal.timeout(10 * 60_000)]);
       const attempt: Attempt = {
@@ -126,6 +157,7 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
     const { record, context } = await queue(id)(async () => {
       let record = await saved(file);
       if (!record || (await state(id)).kind !== "connected") throw new Error("CONNECT_UNAVAILABLE");
+      if (!await checkPrerequisites(id)) throw new Error("CONNECT_UNAVAILABLE");
       const lease = leases.get(id) ?? new AbortController();
       leases.set(id, lease);
       const context = { root: directory, signal: AbortSignal.any([lifetime, lease.signal]) };
@@ -161,7 +193,9 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
     state, cancel, begin, disconnect,
     recheck(id: ConnectApp) {
       return queue(id)(async () => {
-        if (feedback.get(id)?.kind === "permission") feedback.delete(id);
+        const { provider } = resolve(id);
+        if (provider.readSession) return attachSession(id, provider.readSession);
+        if (!attempts.has(id) && await checkPrerequisites(id) && feedback.get(id)?.kind === "permission") feedback.delete(id);
         return state(id);
       });
     },
