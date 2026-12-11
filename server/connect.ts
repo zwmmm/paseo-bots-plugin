@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { connectApp, connectAppIds, connectApps, type ConnectApp, type ConnectAttempt, type ConnectLocale, type ConnectState } from "../shared/connect.ts";
+import { connectApp, connectAppIds, connectApps, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect.ts";
 import { readJson, writeJson } from "./json-file.ts";
 import { createKeyedSerialQueue } from "./serial-queue.ts";
-import { ConnectError, connectCredential, type ConnectArgs, type ConnectProvider } from "./connect-provider.ts";
+import { ConnectError, connectCredential, type ConnectArgs, type ConnectCredential, type ConnectProvider, type ProviderContext } from "./connect-provider.ts";
 
 const connection = z.object({ revision: z.uuid(), credential: connectCredential });
 type Connection = z.infer<typeof connection>;
-type Attempt = { controller: AbortController; state: ConnectAttempt; keepConnection: boolean };
+type Attempt = { controller: AbortController; state: Extract<ConnectState, { kind: "waiting" }> | { kind: "starting" } };
 
 export function createConnect(root: string, lifetime: AbortSignal, providers: Record<(typeof connectApps)[ConnectApp]["provider"], ConnectProvider>) {
   const directory = join(root, "connect");
   const queue = createKeyedSerialQueue<ConnectApp>();
   const attempts = new Map<ConnectApp, Attempt>();
   const feedback = new Map<ConnectApp, Exclude<ConnectState, { kind: "connected" }>>();
-  const pickerFeedback = new Map<ConnectApp, ConnectAttempt>();
+  const readPolicyMessages = new Map<ConnectApp, NonNullable<ConnectError["providerMessage"]>>();
   const leases = new Map<ConnectApp, AbortController>();
   function resolve(id: ConnectApp) {
     const app = connectApps[connectApp.parse(id)];
@@ -24,34 +24,38 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
   async function saved(file: string) {
     return connection.nullable().parse(await readJson(file, null));
   }
-  function publicState(record: Connection, picker?: ConnectAttempt): ConnectState {
+  function publicState(id: ConnectApp, record: Connection): ConnectState {
     const { account } = record.credential;
+    const providerMessage = readPolicyMessages.get(id);
     return { kind: "connected", revision: record.revision, account,
-      ...(record.credential.kind === "oauth" && { files: record.credential.files }), ...(picker && { picker }) };
+      ...(record.credential.kind === "lark" && { identity: record.credential.identity }),
+      ...(providerMessage && { providerMessage }) };
   }
   async function state(id: ConnectApp): Promise<ConnectState> {
     const { file } = resolve(id);
-    const pending = attempts.get(id);
     const record = await saved(file);
+    const pending = attempts.get(id);
     const stored = record ? { saved: true } : {};
-    if (pending && !pending.keepConnection) return { ...pending.state, ...stored };
+    if (pending) return { ...pending.state, ...stored };
     const last = feedback.get(id);
     if (last) return { ...last, ...stored };
     if (!record) return { kind: "connect" };
-    if (record.credential.kind === "lark" && !record.credential.userId) return { kind: "reauthorize", saved: true };
+    if (record.credential.kind === "lark" && record.credential.identity === "user" && !record.credential.userId) {
+      return { kind: "reauthorize", saved: true };
+    }
     if (record.credential.kind === "oauth" && record.credential.expiresAt !== undefined &&
         record.credential.expiresAt <= Date.now() && !record.credential.refreshToken) return { kind: "reauthorize", saved: true };
-    return publicState(record, pending?.state ?? pickerFeedback.get(id));
+    return publicState(id, record);
   }
-  async function checkPrerequisites(id: ConnectApp) {
+  async function checkPrerequisites(id: ConnectApp, context: ProviderContext) {
     const { app, provider } = resolve(id);
-    const result = await provider.inspect(app, { root: directory, signal: lifetime });
+    const result = await provider.inspect(app, context);
     if (result !== "ready") {
       feedback.set(id, { kind: result });
       return false;
     }
     const last = feedback.get(id)?.kind;
-    if (last === "install_required" || last === "setup_required") feedback.delete(id);
+    if (last === "install_required" || last === "platform_unsupported") feedback.delete(id);
     return true;
   }
   function invalidateLease(id: ConnectApp) {
@@ -64,7 +68,7 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
       if (pending) {
         attempts.delete(id);
         pending.controller.abort(new ConnectError("cancelled"));
-        (pending.keepConnection ? pickerFeedback : feedback).set(id, { kind: "cancelled" });
+        feedback.set(id, { kind: "cancelled" });
       }
       return state(id);
     });
@@ -79,7 +83,7 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
       const previous = await saved(file);
       await writeJson(file, null, { flush: true });
       feedback.delete(id);
-      pickerFeedback.delete(id);
+      readPolicyMessages.delete(id);
       if (previous) await provider.dispose?.(previous.credential, { root: directory, signal: lifetime });
       return state(id);
     });
@@ -92,36 +96,38 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
         feedback.set(id, { kind: "install_required" });
       } else {
         const previous = await saved(file);
-        const sameUser = previous?.credential.kind === "lark" && previous.credential.userId === credential.userId;
-        if (!sameUser || previous.credential.account !== credential.account) {
-          await writeJson(file, { revision: sameUser ? previous.revision : randomUUID(), credential }, { flush: true, signal: lifetime });
+        const sameIdentity = previous?.credential.kind === "lark" &&
+          previous.credential.identity === credential.identity && previous.credential.userId === credential.userId;
+        if (!sameIdentity || previous.credential.account !== credential.account) {
+          await writeJson(file, { revision: sameIdentity ? previous.revision : randomUUID(), credential }, { flush: true, signal: lifetime });
         }
-        if (!sameUser) invalidateLease(id);
+        if (!sameIdentity) invalidateLease(id);
         feedback.delete(id);
+        readPolicyMessages.delete(id);
       }
     } catch (error) {
-      feedback.set(id, { kind: error instanceof ConnectError ? error.state : "failed" });
+      feedback.set(id, error instanceof ConnectError
+        ? { kind: error.state, ...(error.providerMessage && { providerMessage: error.providerMessage }) }
+        : { kind: "failed" });
     }
     return state(id);
   }
-  function begin(id: ConnectApp, locale: ConnectLocale, pick = false) {
+  function begin(id: ConnectApp, locale: ConnectLocale) {
     return queue(id)(async () => {
       const { app, provider, file } = resolve(id);
-      if (attempts.has(id) || (pick && !("oauth" in app && app.oauth.kind === "google"))) return state(id);
+      if (attempts.has(id) || provider.connectKey) return state(id);
       if (provider.readSession) return attachSession(id, provider.readSession);
-      if (!await checkPrerequisites(id)) return state(id);
+      const context = { root: directory, signal: lifetime };
+      if (!await checkPrerequisites(id, context)) return state(id);
       const current = await state(id);
-      if (current.kind === "connected" && !pick) return current;
+      if (current.kind === "connected") return current;
       const controller = new AbortController();
       const signal = AbortSignal.any([lifetime, controller.signal, AbortSignal.timeout(10 * 60_000)]);
-      const attempt: Attempt = {
-        controller, state: { kind: "starting" }, keepConnection: current.kind === "connected",
-      };
+      const attempt: Attempt = { controller, state: { kind: "starting" } };
       attempts.set(id, attempt);
-      if (!attempt.keepConnection) feedback.delete(id);
-      pickerFeedback.delete(id);
+      feedback.delete(id);
       void provider.authorize(app, {
-        root: directory, signal, locale, pick,
+        ...context, signal, locale,
         onUrl(url) {
           if (!signal.aborted && attempts.get(id) === attempt) attempt.state = { kind: "waiting", url };
         },
@@ -130,12 +136,7 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
             signal.throwIfAborted();
             if (attempts.get(id) !== attempt) throw new ConnectError("cancelled");
             const previous = await saved(file);
-            const old = previous?.credential;
-            const next = pick && old?.kind === "oauth" && credential.kind === "oauth" &&
-                old.clientId === credential.clientId && old.account === credential.account
-              ? { ...credential, files: [...new Set([...(old.files ?? []), ...(credential.files ?? [])])] }
-              : credential;
-            await writeJson(file, { revision: randomUUID(), credential: next }, { flush: true, signal });
+            await writeJson(file, { revision: randomUUID(), credential }, { flush: true, signal });
             feedback.delete(id);
             invalidateLease(id);
             attempts.delete(id);
@@ -146,21 +147,47 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
         await queue(id)(async () => {
           if (attempts.get(id) !== attempt) return;
           attempts.delete(id);
-          (attempt.keepConnection ? pickerFeedback : feedback).set(id, { kind: error instanceof ConnectError ? error.state : "failed" });
+          feedback.set(id, { kind: error instanceof ConnectError ? error.state : "failed" });
         });
       });
-      return current.kind === "connected" ? { ...current, picker: attempt.state } : { ...attempt.state, saved: current.saved };
+      return { ...attempt.state, saved: current.saved };
     });
   }
-  async function access<T>(id: ConnectApp, use: (record: Connection, context: { root: string; signal: AbortSignal }) => Promise<T>) {
+  function configureObsidian(key: string, fromChat: boolean) {
+    const id = "obsidian";
+    return queue(id)(async () => {
+      const { provider, file } = resolve(id);
+      const previous = await saved(file);
+      if (fromChat && (await state(id)).kind === "connected") return state(id);
+      if (!provider.connectKey) throw new Error("CONNECT_UNAVAILABLE");
+      const credential = await provider.connectKey(key, lifetime);
+      if (previous?.credential.kind !== "obsidian" || previous.credential.key !== credential.key) {
+        await writeJson(file, { revision: randomUUID(), credential }, { flush: true, signal: lifetime });
+        invalidateLease(id);
+      }
+      feedback.delete(id);
+      return state(id);
+    });
+  }
+  function useObsidian<T>(revision: string, run: (credential: Extract<ConnectCredential, { kind: "obsidian" }>, signal: AbortSignal) => Promise<T>) {
+    return queue("obsidian")(async () => {
+      const { file } = resolve("obsidian");
+      const record = await saved(file);
+      if (record?.credential.kind !== "obsidian" || record.revision !== revision || (await state("obsidian")).kind !== "connected") {
+        throw new Error("OBSIDIAN_CONNECTION_CHANGED");
+      }
+      return run(record.credential, lifetime);
+    });
+  }
+  async function access<T>(id: ConnectApp, use: (record: Connection, context: ProviderContext) => Promise<T>) {
     const { app, file, provider } = resolve(id);
     const { record, context } = await queue(id)(async () => {
       let record = await saved(file);
       if (!record || (await state(id)).kind !== "connected") throw new Error("CONNECT_UNAVAILABLE");
-      if (!await checkPrerequisites(id)) throw new Error("CONNECT_UNAVAILABLE");
       const lease = leases.get(id) ?? new AbortController();
-      leases.set(id, lease);
       const context = { root: directory, signal: AbortSignal.any([lifetime, lease.signal]) };
+      if (!await checkPrerequisites(id, context)) throw new Error("CONNECT_UNAVAILABLE");
+      leases.set(id, lease);
       const credential = record.credential;
       if (credential.kind === "oauth" && credential.expiresAt !== undefined && credential.expiresAt < Date.now() + 30_000 && provider.refresh) {
         try {
@@ -178,24 +205,28 @@ export function createConnect(root: string, lifetime: AbortSignal, providers: Re
       context.signal.throwIfAborted();
       return result;
     } catch (error) {
-      if (error instanceof ConnectError && error.state === "reauthorize" && !context.signal.aborted) {
+      if (error instanceof ConnectError && (error.state === "reauthorize" || error.providerMessage) && !context.signal.aborted) {
         await queue(id)(async () => {
-          if ((await saved(file))?.revision === record.revision) feedback.set(id, { kind: error.state });
+          if ((await saved(file))?.revision === record.revision) {
+            if (error.providerMessage) readPolicyMessages.set(id, error.providerMessage);
+            else feedback.set(id, { kind: error.state });
+          }
         });
       }
       throw error;
     }
   }
   function allowed(id: ConnectApp, name: string) {
-    return connectApps[id].readTools.some((tool) => tool === name);
+    const app = connectApps[id];
+    return !("readTools" in app) || app.readTools.some((tool) => tool === name);
   }
   return {
-    state, cancel, begin, disconnect,
+    state, cancel, begin, disconnect, configureObsidian, useObsidian,
     recheck(id: ConnectApp) {
       return queue(id)(async () => {
         const { provider } = resolve(id);
         if (provider.readSession) return attachSession(id, provider.readSession);
-        if (!attempts.has(id) && await checkPrerequisites(id) && feedback.get(id)?.kind === "permission") feedback.delete(id);
+        if (!attempts.has(id) && await checkPrerequisites(id, { root: directory, signal: lifetime }) && feedback.get(id)?.kind === "permission") feedback.delete(id);
         return state(id);
       });
     },

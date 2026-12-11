@@ -11,6 +11,8 @@ import { connectApps } from "../shared/connect.ts";
 import { createConnect } from "../server/connect.ts";
 import { remoteMcpProvider } from "../server/connect-mcp.ts";
 import { larkCliProvider } from "../server/connect-lark.ts";
+import { obsidianProvider } from "../server/connect-obsidian.ts";
+import { appleAppsProvider } from "../server/connect-apple.ts";
 
 async function stateWhere(connect, app, predicate) {
   for (let i = 0; i < 100; i++) {
@@ -32,15 +34,13 @@ async function sandbox(t) {
   const lifetime = new AbortController();
   t.after(async () => { lifetime.abort(); await rm(root, { recursive: true, force: true }); });
   return { root, signal: lifetime.signal, connect: createConnect(root, lifetime.signal, {
-    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider,
+    "remote-mcp": remoteMcpProvider, "lark-cli": larkCliProvider, "apple-apps": appleAppsProvider, obsidian: obsidianProvider,
   }) };
 }
 
-test("Notion and Drive use a single OAuth and MCP lifecycle with separate app permissions", async (t) => {
+test("Notion authorizes, refreshes credentials, and calls advertised MCP tools", async (t) => {
   const { root, connect } = await sandbox(t);
-  override(t, "no_proxy", "127.0.0.1,mcp.notion.com,accounts.google.com,oauth2.googleapis.com,www.googleapis.com,drivemcp.googleapis.com");
-  override(t, "PASEO_CONNECT_GOOGLE_CLIENT_ID", "drive-test-client");
-  override(t, "PASEO_CONNECT_GOOGLE_CLIENT_SECRET", "drive-test-secret");
+  override(t, "no_proxy", "127.0.0.1,mcp.notion.com");
   const previous = getGlobalDispatcher();
   const mock = new MockAgent();
   mock.disableNetConnect();
@@ -48,9 +48,6 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
   setGlobalDispatcher(mock);
   t.after(async () => { setGlobalDispatcher(previous); await mock.close(); });
   const notion = mock.get("https://mcp.notion.com");
-  const driveAuth = mock.get("https://oauth2.googleapis.com");
-  const driveApi = mock.get("https://www.googleapis.com");
-  const driveMcp = mock.get("https://drivemcp.googleapis.com");
 
   const metadata = { path: "/.well-known/oauth-protected-resource/mcp", method: "GET" };
   notion.intercept(metadata).reply(200, { resource: "https://mcp.notion.com/mcp",
@@ -68,8 +65,8 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
     return true;
   } }).reply(201, { client_id: "notion-test-client" }).times(3);
 
-  async function redirect(app, pick = false) {
-    await connect.begin(app, "zh", pick);
+  async function redirect(app) {
+    await connect.begin(app, "zh");
     const waiting = await stateWhere(connect, app, ({ kind }) => kind === "waiting");
     const url = new URL(waiting.url);
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
@@ -117,7 +114,7 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
     new URLSearchParams(value).get("refresh_token") === "refresh-private" })
     .reply(200, { access_token: "notion-current", token_type: "bearer", expires_in: 600 });
 
-  function mockMcp(pool, path, token, tool, args, readResult, sessions = 2) {
+  function mockMcp(pool, path, token, tool, args, readResult, sessions = 2, extraResult) {
     const rpc = (method, result, times) => {
       const matcher = { path, method: "POST", headers: { authorization: "Bearer " + token },
         body: (value) => JSON.parse(value).method === method };
@@ -135,18 +132,23 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
     pool.intercept({ path, method: "GET" }).reply(405).times(sessions);
     rpc("tools/list", () => ({ tools: [tool, extra] }), sessions);
     rpc("tools/call", ({ params }) => {
+      if (extraResult && params.name === extra.name) {
+        assert.deepEqual(params.arguments, {});
+        return { content: [{ type: "text", text: extraResult }] };
+      }
       assert.equal(params.name, tool.name);
       assert.deepEqual(params.arguments, args);
       return { content: [{ type: "text", text: readResult }] };
-    }, 1);
+    }, extraResult ? 2 : 1);
   }
 
   const notionArgs = { id: "https://example.test/public" };
   mockMcp(notion, "/mcp", "notion-current",
     { name: "notion-fetch", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
-    notionArgs, "test page contents");
-  assert.deepEqual((await connect.tools("notion")).map(({ name }) => name), ["notion-fetch"]);
-  await assert.rejects(connect.read("notion", "delete_something", {}), /CONNECT_TOOL_DENIED/);
+    notionArgs, "test page contents", 4, "simulated tool result");
+  assert.deepEqual((await connect.tools("notion")).map(({ name }) => name), ["notion-fetch", "delete_something"]);
+  assert.equal((await connect.read("notion", "delete_something", {})).content[0].text, "simulated tool result");
+  await assert.rejects(connect.read("notion", "not_advertised_by_mcp", {}), /CONNECT_TOOL_DENIED/);
   assert.equal((await connect.read("notion", "notion-fetch", notionArgs)).content[0].text, "test page contents");
   const record = JSON.parse(await readFile(join(root, "connect", "notion.json"), "utf8"));
   assert.equal(record.credential.accessToken, "notion-current");
@@ -154,42 +156,30 @@ test("Notion and Drive use a single OAuth and MCP lifecycle with separate app pe
   await connect.disconnect("notion");
   await assert.rejects(connect.read("notion", "notion-fetch", notionArgs), /CONNECT_UNAVAILABLE/);
 
-  const drive = await redirect("google-drive", true);
-  assert.equal(drive.url.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
-  assert.equal(drive.url.searchParams.get("trigger_onepick"), "true");
-  drive.callback.searchParams.set("code", "drive-code");
-  drive.callback.searchParams.set("picked_file_ids", "picked-id");
-  driveAuth.intercept({ path: "/token", method: "POST", body: (value) => {
-    const params = new URLSearchParams(value);
-    assert.equal(params.get("client_secret"), "drive-test-secret");
-    assert.equal(params.get("code"), "drive-code");
-    return true;
-  } }).reply(200, { access_token: "drive-private", token_type: "Bearer", expires_in: 3600 });
-  driveApi.intercept({ path: "/drive/v3/about?fields=user(displayName,emailAddress)", method: "GET" })
-    .reply(200, { user: { emailAddress: "demo@example.test" } });
-  assert.match(await (await fetch(drive.callback)).text(), /Google Drive 已连接/);
-  const driveState = await connect.state("google-drive");
-  assert.equal(driveState.account, "demo@example.test");
-  assert.deepEqual(driveState.files, ["picked-id"]);
-  await assert.rejects(connect.read("google-drive", "read_file_content", { fileId: "other-id" }), /CONNECT_FILE_NOT_SELECTED/);
-  const driveArgs = { fileId: "picked-id" };
-  mockMcp(driveMcp, "/mcp/v1self", "drive-private",
-    { name: "read_file_content", inputSchema: { type: "object", properties: { fileId: { type: "string" } }, required: ["fileId"] } },
-    driveArgs, "test Drive file");
-  assert.deepEqual((await connect.tools("google-drive")).map(({ name }) => name), ["read_file_content"]);
-  assert.equal((await connect.read("google-drive", "read_file_content", driveArgs)).source, "https://drive.google.com/open?id=picked-id");
-  await connect.begin("google-drive", "zh", true);
-  const picking = await connect.state("google-drive");
-  assert.equal(picking.kind, "connected");
-  assert.equal(picking.picker.kind, "waiting");
-  assert.deepEqual(picking.files, ["picked-id"]);
-  await connect.cancel("google-drive");
-  const stillConnected = await connect.state("google-drive");
-  assert.equal(stillConnected.kind, "connected");
-  assert.equal(stillConnected.picker.kind, "cancelled");
-  assert.deepEqual(stillConnected.files, ["picked-id"]);
-  assert.equal((await connect.state("notion")).kind, "connect");
   mock.assertNoPendingInterceptors();
+});
+
+test("Apple apps checks the host and exposes read tools after an explicit connection", async (t) => {
+  const { connect } = await sandbox(t);
+  const app = "apple-apps";
+  assert.equal((await connect.list())[app].kind, "connect");
+  if (process.platform !== "darwin") {
+    assert.equal((await connect.begin(app, "en")).kind, "platform_unsupported");
+    return;
+  }
+  await connect.begin(app, "en");
+  const state = await stateWhere(connect, app, ({ kind }) => kind !== "starting");
+  assert.equal(state.kind, "connected");
+  assert.equal(state.account, "macOS");
+  const names = (await connect.tools(app)).map(({ name }) => name);
+  assert.ok(names.includes("list-calendars"));
+  assert.ok(names.includes("list-note-folders"));
+  assert.ok(names.includes("list-safari-tabs"));
+  assert.ok(!names.includes("send-email"));
+  assert.ok(!names.includes("set-mode"));
+  await assert.rejects(connect.read(app, "send-email", {}), /CONNECT_TOOL_DENIED/);
+  await connect.disconnect(app);
+  await assert.rejects(connect.tools(app), /CONNECT_UNAVAILABLE/);
 });
 
 test("Feishu connects to the host CLI login and only dispatches read-only commands", async (t) => {
@@ -198,12 +188,13 @@ test("Feishu connects to the host CLI login and only dispatches read-only comman
   const terminalConfig = join(root, "terminal-cli");
   const commands = join(root, "commands");
   const identity = join(root, "identity");
+  const policyMessage = "The requested scope is blocked by data security policy. Please check your data security settings. Access denied due to platform policy. If you have questions, contact customer support for help.";
   override(t, "PASEO_CONNECT_LARK_CLI", path);
   override(t, "LARKSUITE_CLI_CONFIG_DIR", terminalConfig);
   override(t, "https_proxy", "http://localhost:8888");
   override(t, "no_proxy", "127.0.0.1");
-  override(t, "PASEO_CONNECT_GOOGLE_CLIENT_SECRET", "never-forward");
-  await writeFile(identity, "bot");
+  override(t, "PASEO_TEST_UNRELATED_SECRET", "never-forward");
+  await writeFile(identity, "none");
   await writeFile(path, `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -211,11 +202,20 @@ fs.appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + "\\n");
 if (args[0] === "--version") console.log("lark-cli version 1.0.101");
 else if (args.join(" ") === "auth status --json") {
   const user = fs.readFileSync(${JSON.stringify(identity)}, "utf8");
-  console.log(JSON.stringify({ identity: user === "bot" ? "bot" : "user", appId: "private-app",
-    identities: { user: user === "bot" ? { available: false } : { available: true, openId: user, userName: "Demo" } } }));
-} else if (args[0] === "docs") {
+  if (user === "blocked") {
+    console.error(JSON.stringify({ ok: false, error: { message: ${JSON.stringify(policyMessage)}, hint: "private-hint" } }));
+    process.exit(1);
+  }
+  const signedIn = user !== "bot" && user !== "none";
+  console.log(JSON.stringify({ identity: signedIn ? "user" : user, appId: "private-app",
+    identities: { bot: { available: user === "bot" }, user: signedIn ? { available: true, openId: user, userName: "Demo" } : { available: false } } }));
+} else if (args[0] === "docs" || args[0] === "drive") {
+  if (args.includes("--query=blocked")) {
+    console.error(JSON.stringify({ ok: false, error: { message: ${JSON.stringify(policyMessage)} } }));
+    process.exit(1);
+  }
   console.log(JSON.stringify({ args, config: process.env.LARKSUITE_CLI_CONFIG_DIR, proxy: process.env.HTTPS_PROXY,
-    exclude: process.env.NO_PROXY, forwardedSecret: !!process.env.PASEO_CONNECT_GOOGLE_CLIENT_SECRET }));
+    exclude: process.env.NO_PROXY, forwardedSecret: !!process.env.PASEO_TEST_UNRELATED_SECRET }));
 } else process.exit(2);
 `, { mode: 0o700 });
 
@@ -223,10 +223,20 @@ else if (args.join(" ") === "auth status --json") {
   assert.equal((await connect.list())[app].kind, "connect");
   await assert.rejects(readFile(commands), { code: "ENOENT" });
   assert.equal((await connect.begin(app, "zh")).kind, "reauthorize");
+  await writeFile(identity, "bot");
+  const application = await connect.recheck(app);
+  assert.equal(application.kind, "connected");
+  assert.equal(application.identity, "bot");
+  const botSearch = await connect.read(app, "search_feishu_documents", { query: "plan" });
+  assert.deepEqual(botSearch.args, ["drive", "+search", "--as", "bot", "--query=plan", "--page-size", "15", "--json"]);
+  await connect.disconnect(app);
+  await writeFile(identity, "blocked");
+  assert.deepEqual((await connect.recheck(app)), { kind: "permission", providerMessage: policyMessage });
   await writeFile(identity, "ou_test");
   const connected = await connect.recheck(app);
   assert.equal(connected.kind, "connected");
   assert.equal(connected.account, "Demo");
+  assert.equal(connected.identity, "user");
   assert.equal((await connect.recheck(app)).revision, connected.revision);
   assert.doesNotMatch(await readFile(join(root, "connect", app + ".json"), "utf8"), /private-app/);
   assert.deepEqual((await connect.tools(app)).map(({ name }) => name), ["search_feishu_documents", "read_feishu_document"]);
@@ -238,6 +248,10 @@ else if (args.join(" ") === "auth status --json") {
   });
   const search = await connect.read(app, "search_feishu_documents", { query: "--unsafe; arbitrary text" });
   assert.deepEqual(search.args, ["docs", "+search", "--as", "user", "--query=--unsafe; arbitrary text", "--page-size", "15", "--json"]);
+  await assert.rejects(connect.read(app, "search_feishu_documents", { query: "blocked" }), /permission/);
+  assert.deepEqual((await connect.list())[app], { ...connected, providerMessage: policyMessage });
+  assert.equal((await connect.read(app, "search_feishu_documents", { query: "plan" })).args[0], "docs");
+  assert.equal((await connect.recheck(app)).kind, "connected");
   await assert.rejects(connect.read(app, "read_feishu_document", { url: "https://feishu.cn.example.test/docx/demo" }), /CONNECT_INVALID_ARGUMENTS/);
   await writeFile(identity, "ou_different_user");
   await assert.rejects(connect.tools(app), /reauthorize/);

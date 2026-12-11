@@ -3,8 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import type { ConnectDefinition } from "../shared/connect.ts";
-import { authorizeRemote, connectFetch, driveFileId, googleClient, refreshRemote } from "./connect-oauth.ts";
-import { ConnectError, type ConnectCredential, type ConnectProvider, type ProviderContext } from "./connect-provider.ts";
+import { authorizeRemote, connectFetch, refreshRemote } from "./connect-oauth.ts";
+import { ConnectError, type ConnectArgs, type ConnectCredential, type ConnectProvider, type ProviderContext } from "./connect-provider.ts";
 
 function remote(app: ConnectDefinition) {
   if (app.provider !== "remote-mcp") throw new ConnectError("failed");
@@ -37,7 +37,7 @@ async function session<T>(app: ConnectDefinition, raw: ConnectCredential, { sign
   }
 }
 
-async function discover(client: Client, signal: AbortSignal) {
+export async function discover(client: Client, signal: AbortSignal) {
   const tools = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
@@ -51,10 +51,16 @@ async function discover(client: Client, signal: AbortSignal) {
   return tools;
 }
 
+export async function callDiscoveredTool(client: Client, name: string, args: ConnectArgs, signal: AbortSignal) {
+  const tool = (await discover(client, signal)).find(({ name: candidate }) => candidate === name);
+  if (!tool) throw new Error("CONNECT_TOOL_DENIED");
+  const validator = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+  if (!validator(args).valid) throw new Error("CONNECT_INVALID_ARGUMENTS");
+  return client.callTool({ name, arguments: args }, undefined, { signal, timeout: 25_000 });
+}
+
 export const remoteMcpProvider: ConnectProvider = {
-  async inspect(app) {
-    return remote(app).oauth.kind === "google" && !googleClient() ? "setup_required" : "ready";
-  },
+  async inspect() { return "ready"; },
   authorize(app, context) {
     return authorizeRemote(remote(app), context, async (credential) => {
       if (!("identityTool" in app)) return;
@@ -75,26 +81,15 @@ export const remoteMcpProvider: ConnectProvider = {
   refresh: (app, credential, { signal }) => refreshRemote(remote(app), oauth(credential), signal),
   tools: (app, credential, context) => session(app, credential, context, (client) => discover(client, context.signal)),
   read(app, credential, name, args, context) {
-    const google = remote(app).oauth.kind === "google";
-    let source: string | undefined;
-    if (google) {
-      const id = driveFileId.safeParse(args.fileId);
-      if (!id.success || !oauth(credential).files?.includes(id.data)) throw new Error("CONNECT_FILE_NOT_SELECTED");
-      source = "https://drive.google.com/open?id=" + id.data;
-    }
     return session(app, credential, context, async (client) => {
-      const tool = (await discover(client, context.signal)).find(({ name: candidate }) => candidate === name);
-      if (!tool) throw new Error("CONNECT_TOOL_DENIED");
-      const validator = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
-      if (!validator(args).valid) throw new Error("CONNECT_INVALID_ARGUMENTS");
-      const result = await client.callTool({ name, arguments: args }, undefined, { signal: context.signal, timeout: 25_000 });
+      const result = await callDiscoveredTool(client, name, args, context.signal);
       if (result.isError) {
         const diagnostic = JSON.stringify(result);
         if (/unauthenticated|invalid_token|expired token/i.test(diagnostic)) throw new ConnectError("reauthorize");
         if (/permission.denied|insufficient.scope|access denied/i.test(diagnostic)) throw new ConnectError("permission");
         throw new ConnectError("failed");
       }
-      return { ...(source && { source }), content: result.content, structuredContent: result.structuredContent };
+      return { content: result.content, structuredContent: result.structuredContent };
     });
   },
 };

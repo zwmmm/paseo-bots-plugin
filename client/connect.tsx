@@ -4,25 +4,29 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { openExternalUrl, useRpc, useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
-import { connectApps, connectAppIds, connectRpc, feishuReadScope, type connectCard, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect";
+import { connectApps, connectAppIds, connectRpc, type connectCard, type ConnectApp, type ConnectLocale, type ConnectState } from "../shared/connect";
 import { connectIcons } from "../shared/connect-icons";
+import { obsidianKey, type ObsidianConnectionIssue } from "../shared/obsidian";
 import { useAssistantData } from "./data";
 import { MailManagement, useMail } from "./mail-settings";
 import { messages } from "./strings";
-import { ActionBar, Button, ModalLoading, ModalText, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, Field, ModalLoading, ModalText, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
 
 type Input = z.input<typeof connectRpc.input>;
 type Card = z.output<typeof connectCard>;
 type Translate = ReturnType<typeof useAssistantData>["t"];
-type IconId = keyof typeof connectIcons;
+type IconId = keyof typeof connectIcons | "obsidian";
 const installUrl = connectApps["feishu-docs"].installUrl;
+const obsidianInstall = "https://community.obsidian.md/plugins/obsidian-local-rest-api";
 
 export function ConnectIcon({ icon, size }: { icon: IconId; size: number }) {
+  if (icon === "obsidian") return <Icon name="Gem" size={size} color="#9275df" />;
   return <Image accessibilityIgnoresInvertColors accessible={false} source={{ uri: connectIcons[icon] }}
     resizeMode="contain" style={{ width: size, height: size, flexShrink: 0 }} />;
 }
 
 function appName(app: ConnectApp, t: Translate) {
+  if (app === "apple-apps") return t("connectAppleName");
   return app === "feishu-docs" ? t("connectFeishuName") : connectApps[app].name;
 }
 
@@ -40,7 +44,7 @@ function useConnect(hostId: string) {
   const query = useQuery({
     queryKey: key, queryFn: async () => (await run({ action: "list" })).states ?? {}, retry: false,
     refetchInterval: (query) => Object.values(query.state.data ?? {}).some((item) => {
-      const kind = item?.kind === "connected" ? item.picker?.kind : item?.kind;
+      const kind = item?.kind;
       return kind === "waiting" || kind === "starting";
     })
       ? 1_000 : 5_000,
@@ -53,6 +57,14 @@ function useConnect(hostId: string) {
     },
   });
   const [openError, setOpenError] = useState(false);
+  async function addObsidian(input: Omit<Extract<Input, { action: "connect-obsidian" }>, "action">) {
+    const result = await run({ action: "connect-obsidian", ...input });
+    if (result.state) {
+      queryClient.setQueryData<typeof query.data>(key, (old) => ({ ...old, obsidian: result.state }));
+      void queryClient.invalidateQueries({ queryKey: key });
+    }
+    return result.obsidianIssue;
+  }
   function link(url: string) {
     setOpenError(false);
     if (typeof openExternalUrl === "function") void Promise.resolve(openExternalUrl(url)).catch(() => setOpenError(true));
@@ -60,9 +72,49 @@ function useConnect(hostId: string) {
     else void Linking.openURL(url).catch(() => setOpenError(true));
   }
   return { t, query, language, act: mutation.mutate, busy: mutation.isPending, action: mutation.variables,
-    resumed: mutation.data?.resumed, error: mutation.error?.message, failed: openError || mutation.isError, link };
+    resumed: mutation.data?.resumed, error: mutation.error?.message, failed: openError || mutation.isError, link, addObsidian };
 }
 type ConnectUI = ReturnType<typeof useConnect>;
+const obsidianErrors = {
+  offline: "connectObsidianOffline", version: "connectObsidianVersion", key: "connectObsidianInvalidKey",
+  proxy: "connectObsidianProxy", failed: "connectUnavailable",
+} as const;
+
+function ObsidianKeyForm({ theme, ui, card, close }: {
+  theme: Theme; ui: ConnectUI; card?: Pick<Card, "app" | "id"> & { agentId: string }; close?(): void;
+}) {
+  const { t } = ui;
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState<ObsidianConnectionIssue>();
+  const valid = obsidianKey.safeParse(key);
+  async function submit() {
+    if (!valid.success || busy) return;
+    setBusy(true);
+    setIssue(undefined);
+    try {
+      const problem = await ui.addObsidian({ key: valid.data, card });
+      if (problem) setIssue(problem);
+      else { setKey(""); close?.(); }
+    } catch {
+      setIssue("failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <View testID="connect-obsidian-key" style={{ gap: 12 }}>
+    <ModalText theme={theme} muted wrap>{t("connectObsidianSetup")}</ModalText>
+    <View style={{ alignSelf: "flex-start" }}><Button theme={theme} quiet icon="ExternalLink" label={t("connectObsidianPlugin")}
+      onPress={() => ui.link(obsidianInstall)} /></View>
+    <Field theme={theme} secure code label="API Key" placeholder={t("connectObsidianKeyHint")} value={key} onChangeText={setKey}
+      editable={!busy} maxLength={512} />
+    {!!issue && <Status theme={theme} text={t(obsidianErrors[issue])} />}
+    <ActionBar>
+      {close && <Button theme={theme} quiet disabled={busy} label={t("cancel")} onPress={close} />}
+      <Button theme={theme} primary busy={busy} disabled={!valid.success} label={t("connectAction")} onPress={() => void submit()} />
+    </ActionBar>
+  </View>;
+}
 
 function StateLabel({ theme, label, ok }: { theme: Theme; label: string; ok?: boolean }) {
   const color = ok ? theme.colors.statusSuccess : theme.colors.statusWarning;
@@ -91,14 +143,14 @@ function ApplicationRow({ theme, name, detail, icon, controls }: {
 }
 
 type Presentation = { title: string; detail?: string; secondary?: string; status?: string; controls?: ReactNode };
-function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectState, card?: Card & { agentId: string }): Presentation {
+function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectState, card?: Card & { agentId: string }, editObsidian?: () => void): Presentation {
   const { t, language, act, link, busy } = ui;
   const name = appName(app, t);
   const labels = { app: name };
   function button(label: string, onPress: () => void, quiet = false, icon?: string) {
     return <Button theme={theme} label={label} primary={!quiet} quiet={quiet} disabled={busy} onPress={onPress} icon={icon} />;
   }
-  const begin = (pick = false) => act({ action: "begin", app, locale: language, pick });
+  const begin = editObsidian ?? (() => act({ action: "begin", app, locale: language }));
   const recheck = () => act({ action: "recheck", app });
   const cancel = button(t("cancel"), () => act({ action: "cancel", app }), true);
   switch (state.kind) {
@@ -113,40 +165,39 @@ function present(theme: Theme, ui: ConnectUI, app: ConnectApp, state: ConnectSta
       title: t("connectInstall"), detail: t("connectInstallHint"),
       controls: <>{button(t("connectRecheck"), recheck, true)}{button(t("connectInstallLink"), () => link(installUrl))}</>,
     };
-    case "setup_required": return { title: t("connectSetup"), detail: t("connectDriveSetup"), controls: button(t("connectRecheck"), recheck, true) };
+    case "platform_unsupported": return { title: t("connectAppleMacRequired"), detail: t("connectAppleMacRequiredHint") };
     case "connected": {
-      if (!card) return { title: t("connectConnectedTitle", labels), status: t("connectConnected") };
-      if (app === "google-drive" && (!state.files?.length || (card.fileId && !state.files.includes(card.fileId)) || card.previousRevision === state.revision)) {
-        const picker = state.picker;
-        if (picker?.kind === "waiting" || picker?.kind === "starting") return present(theme, ui, app, picker, card);
-        return { title: t("connectPickTitle"), detail: t("connectPickHint"),
-          secondary: picker ? t(picker.kind === "cancelled" ? "connectCancelled" : picker.kind === "proxy_failed" ? "connectProxyFailed" : "connectFailed", labels) : undefined,
-          controls: button(t("connectPick"), () => begin(true)) };
-      }
-      return { title: t("connectConnectedTitle", labels), detail: t(ui.resumed ? "connectResumed" : "connectReadyHint", labels),
-        secondary: state.account, controls: !ui.resumed && button(t("connectContinue"),
+      if (!card) return { title: t("connectConnectedTitle", labels), status: t("connectConnected"),
+        ...(state.providerMessage && { title: t("connectPermission", labels), detail: t("connectFeishuPolicyHint"),
+          secondary: t("connectProviderMessage", { message: state.providerMessage }) }) };
+      return { title: t("connectConnectedTitle", labels),
+        detail: t(app === "notion" ? (ui.resumed ? "connectNotionResumed" : "connectNotionReady") : (ui.resumed ? "connectResumed" : "connectReadyHint"), labels),
+        secondary: state.account, controls: !ui.resumed && button(t(app === "notion" || app === "obsidian" ? "connectNotionContinue" : "connectContinue"),
           () => act({ action: "continue", card, revision: state.revision, locale: language })) };
     }
     case "reauthorize": return app === "feishu-docs" ? {
       title: t("connectFeishuLoginTitle"), detail: t("connectFeishuLoginHint", {
-        setup: "lark-cli config init --new --brand feishu", login: 'lark-cli auth login --scope "' + feishuReadScope + '"',
+        setup: "lark-cli config init --new --brand feishu",
       }),
       controls: button(t("connectRecheck"), recheck),
     } : {
       title: t("connectExpired", labels), status: t("connectReauthorizeStatus"),
-      detail: t("connectExpiredHint", labels), controls: button(t("connectReauthorize"), () => begin()),
+      detail: t("connectExpiredHint", labels), controls: button(t("connectReauthorize"), begin),
     };
-    case "permission": return { title: t("connectPermission", labels), status: t("connectReauthorizeStatus"),
-      detail: t("connectPermissionHint"), controls: button(t("connectRecheck"), recheck) };
+    case "permission": return { title: t("connectPermission", labels),
+      status: state.providerMessage ? undefined : t("connectReauthorizeStatus"),
+      detail: t(app === "apple-apps" ? "connectApplePermissionHint" : state.providerMessage ? "connectFeishuPolicyHint" : "connectPermissionHint"),
+      secondary: state.providerMessage && t("connectProviderMessage", { message: state.providerMessage }),
+      controls: button(t("connectRecheck"), recheck) };
     case "cancelled":
     case "failed":
     case "proxy_failed": return {
       title: t(state.kind === "cancelled" ? "connectCancelled" : "connectFailed", labels), status: t("connectIncomplete"),
       detail: t(state.kind === "proxy_failed" ? "connectProxyFailed" : "connectRetryHint"),
-      controls: button(t("retry"), () => begin(app === "google-drive" && !!card)),
+      controls: button(t("retry"), begin),
     };
-    case "connect": return { title: t("connectNamed", labels), detail: card && t("connectChatNeeded", labels),
-      secondary: card && t("connectChatScope"), controls: button(t(card ? "connectNamed" : "connectAction", labels), () => begin()) };
+    case "connect": return { title: t("connectNamed", labels), detail: card && t(app === "notion" ? "connectNotionNeeded" : "connectChatNeeded", labels),
+      secondary: card && t("connectChatScope"), controls: button(t(card ? "connectNamed" : "connectAction", labels), begin) };
   }
 }
 
@@ -157,6 +208,7 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   const mail = useMail({ data, id: "", hostId }, true, true);
   const [mailView, setMailView] = useState<"accounts" | "new" | null>(mailInitially ? "accounts" : null);
   const [detailsApp, setDetailsApp] = useState<ConnectApp>();
+  const [obsidianEditing, setObsidianEditing] = useState(false);
   const details = detailsApp && query.data?.[detailsApp];
   const detailsOpen = !!detailsApp && details?.kind === "connected";
   const { inset } = useUiMetrics();
@@ -174,18 +226,22 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
     {connectAppIds.map((app) => {
       const state = query.data?.[app];
       if (!state) return null;
-      const panel = present(theme, ui, app, state);
+      const obsidianForm = app === "obsidian" && obsidianEditing;
+      const panel = present(theme, ui, app, state, undefined, app === "obsidian" ? () => setObsidianEditing(true) : undefined);
       return <View key={app}>
         <ApplicationRow theme={theme} name={appName(app, t)} detail={t(connectApps[app].description)} icon={connectApps[app].icon}
-          controls={<>{panel.status && state.kind !== "starting" && <StateLabel theme={theme} label={panel.status} ok={state.kind === "connected"} />}{panel.controls}
+          controls={<>{panel.status && state.kind !== "starting" && <StateLabel theme={theme} label={panel.status} ok={state.kind === "connected"} />}{!obsidianForm && panel.controls}
             {state.kind === "connected" && <Button theme={theme} quiet label={t("connectDetails")}
               accessibleLabel={t("connectAppDetails", { app: appName(app, t) })} onPress={() => setDetailsApp(app)} />}
             {state.kind !== "connected" && state.saved && <Button theme={theme} quiet label={t("connectDisconnect")}
               disabled={ui.busy} onPress={() => ui.act({ action: "disconnect", app })} />}</>} />
-        {panel.detail && <View accessibilityLiveRegion="polite" style={{ marginTop: 16, padding: 16, gap: 6, borderWidth: 1,
+        {(panel.detail || obsidianForm) && <View accessibilityLiveRegion="polite" style={{ marginTop: 16, padding: 16, gap: 6, borderWidth: 1,
           borderColor: theme.colors.border, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
           <ModalText theme={theme} size="caption" strong wrap>{panel.title}</ModalText>
-          <ModalText theme={theme} size="caption" muted wrap>{panel.detail}</ModalText>
+          {obsidianForm ? <ObsidianKeyForm theme={theme} ui={ui} close={() => setObsidianEditing(false)} /> : <>
+            <ModalText theme={theme} size="caption" muted wrap>{panel.detail}</ModalText>
+            {panel.secondary && <ModalText theme={theme} size="caption" muted wrap>{panel.secondary}</ModalText>}
+          </>}
         </View>}
       </View>;
     })}
@@ -200,17 +256,21 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20, gap: 8 }}>
         <View style={{ padding: 16, gap: 8, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
           <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-            <ModalText theme={theme} muted>{t("connectAccount")}</ModalText>
-            <ModalText theme={theme} strong wrap>{details.account || t("connectAccountUnavailable")}</ModalText>
+            <ModalText theme={theme} muted>{t(detailsApp === "apple-apps" ? "host" : detailsApp === "feishu-docs" ? "connectFeishuIdentity" : "connectAccount")}</ModalText>
+            <ModalText theme={theme} strong wrap>{details.account ||
+              t(details.identity === "bot" ? "connectFeishuAppIdentity" : details.identity === "user" ? "connectFeishuUserIdentity" : "connectAccountUnavailable")}</ModalText>
           </View>
           <View style={{ ...wrapRow, justifyContent: "space-between" }}>
             <ModalText theme={theme} muted>{t("connectScopeLabel")}</ModalText>
             <ModalText theme={theme} strong wrap>{t("connectScope")}</ModalText>
           </View>
         </View>
+        {detailsApp === "apple-apps" && <ModalText theme={theme} muted wrap>{t("connectApplePermissionHint")}</ModalText>}
         {ui.error && ui.action?.action === "disconnect" && ui.action.app === detailsApp && <Status theme={theme} text={t("connectUnavailable")} />}
         <ActionBar leading={<Button theme={theme} quiet label={t("connectDisconnect")} busy={ui.busy}
           onPress={() => ui.act({ action: "disconnect", app: detailsApp }, { onSuccess: () => setDetailsApp(undefined) })} />}>
+          {detailsApp === "obsidian" && <Button theme={theme} quiet label={t("connectObsidianChangeKey")}
+            onPress={() => { setDetailsApp(undefined); setObsidianEditing(true); }} />}
           <Button theme={theme} quiet label={t("reviewClose")} onPress={() => setDetailsApp(undefined)} />
         </ActionBar>
       </Modal.Content>
@@ -243,24 +303,28 @@ function ConnectCardContent({ theme, host, item: { data }, agentId }: PluginTime
   const ui = useConnect(host.id);
   const { t, query } = ui;
   const state = query.data?.[data.app];
+  const obsidianForm = data.app === "obsidian" && state && state.kind !== "connected" && !ui.resumed;
   const [permissionChecked, setPermissionChecked] = useState(false);
   const needsCheck = data.permission && state?.kind === "connected" && !permissionChecked;
   const panel = needsCheck ? {
-    title: t("connectPermission", { app: appName(data.app, t) }), detail: t("connectPermissionHint"),
+    title: t("connectPermission", { app: appName(data.app, t) }),
+    detail: t(data.app === "apple-apps" ? "connectApplePermissionHint" : state.providerMessage ? "connectFeishuPolicyHint" : "connectPermissionHint"),
     controls: <Button theme={theme} primary label={t("connectRecheck")} disabled={query.isFetching} onPress={() => {
       void query.refetch().then((result) => { if (!result.isError) setPermissionChecked(true); });
     }} />,
-    secondary: undefined,
+    secondary: state.providerMessage && t("connectProviderMessage", { message: state.providerMessage }),
   } : state && present(theme, ui, data.app, state, { ...data, agentId });
   const actions = (panel?.controls || query.isError) && <>
     {query.isError && <Button theme={theme} quiet label={t("retry")} onPress={() => void query.refetch()} />}
-    {panel?.controls}
+    {!obsidianForm && panel?.controls}
   </>;
   return <ConnectionNotice theme={theme} testID="connect-chat-card" icon={connectApps[data.app].icon}
-    title={panel?.title ?? appName(data.app, t)} actions={actions}>
+    title={obsidianForm ? t("connectNamed", { app: "Obsidian" }) : panel?.title ?? appName(data.app, t)} actions={actions}>
     {query.isPending && <ModalLoading theme={theme} label={t("loading")} />}
-    {panel?.detail && <ModalText theme={theme} wrap>{panel.detail}</ModalText>}
-    {!!panel?.secondary && <ModalText theme={theme} size="caption" muted wrap>{panel.secondary}</ModalText>}
+    {obsidianForm ? <ObsidianKeyForm theme={theme} ui={ui} card={{ id: data.id, app: data.app, agentId }} /> : <>
+      {panel?.detail && <ModalText theme={theme} wrap>{panel.detail}</ModalText>}
+      {!!panel?.secondary && <ModalText theme={theme} size="caption" muted wrap>{panel.secondary}</ModalText>}
+    </>}
     {state?.kind === "starting" && <ModalText theme={theme} size="caption" muted>{t("loading")}</ModalText>}
     {(ui.failed || query.isError) && <Status theme={theme} text={t(ui.error === "CONNECT_BUSY" ? "connectBusy" : "connectUnavailable")} />}
   </ConnectionNotice>;

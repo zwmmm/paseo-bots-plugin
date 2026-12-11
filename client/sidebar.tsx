@@ -9,7 +9,7 @@ import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks
 import { AssistantSettings } from "./settings";
 import { useBotGridDrag } from "./bot-grid-drag";
 import { BotShortcutHandlers, readFocusedAgentKey, subscribeToAgentFocus, type ShortcutTarget } from "./bot-shortcuts";
-import { ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
+import { Button, ModalDismiss, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
 const BOT_COLUMN_GAP = 6;
 const MIN_BOT_TILE_WIDTH = 80;
@@ -397,9 +397,9 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
       <View style={{ ...row, justifyContent: "space-between", marginHorizontal: 8,
         minHeight: Math.max(36, target), paddingLeft: 8, paddingRight: 4, marginBottom: 4 }}>
         <Text style={{ flex: 1, color: theme.colors.foregroundMuted, fontFamily, fontSize: Math.round(fontSize * 12 / 14), fontWeight: "400" }}>{t("assistants")}</Text>
-        <SidebarAction {...{ theme }} label={t("add")} icon="Plus"
+        <Button theme={theme} compact iconOnly label={t("add")} icon="Plus"
           onPress={() => setSettings({ title: t("add") })} />
-        {onOpenPluginSettings && <SidebarAction {...{ theme }} label={t("openPluginSettings")} icon="Settings2"
+        {onOpenPluginSettings && <Button theme={theme} compact iconOnly label={t("openPluginSettings")} icon="Settings2"
           onPress={onOpenPluginSettings} />}
       </View>
       {data.error && <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
