@@ -130,6 +130,8 @@ For a Bot with private MCP configuration, an existing chat can become the main c
 
 Open **Settings → Plugins → Paseo Bots → Connect apps** to check Obsidian, Notion, Feishu Docs, Apple apps, and Email on the current host. Choose **Connect** to check what an app requires on that host. Open **Details** for connection information or to disconnect. App connections are shared by foreground Bots on that host. Providers continue to enforce the user's account and organization permissions.
 
+Obsidian, Notion, and Feishu Docs use rounded app icons in the settings list and chat connection cards. The Obsidian write review card uses the same icon.
+
 When checking the settings layout, verify the gap between the last Connect apps row and Paseo's **Details** heading.
 
 In a Bot chat, use `bot_connect` to discover the app's available tools with the original request and then call a listed tool with its input schema. If a card appears, use the controls beside its title to open the provider authorization page. The card updates after authorization. **Continue request** for Obsidian and Notion and **Continue query** for the other document apps resume the request in the same chat. Reconnect from the card or settings if authorization has expired. A disconnected app blocks new calls from earlier chats.
