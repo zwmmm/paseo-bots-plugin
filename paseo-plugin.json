@@ -9,6 +9,22 @@
     "ko": {
       "name": "Paseo Bots",
       "description": "메모리, 전용 스킬, MCP, 스케줄, 이메일 및 이벤트 작업을 지원하는 개인 봇입니다."
+    },
+    "zh-CN": {
+      "name": "Paseo Bots 个人助手",
+      "description": "在 Paseo 侧栏创建 AI 助手，委派任务、记住偏好、复用专属技能，并按时间或事件自动执行任务。",
+      "media": [
+        "assets/promo/zh-CN/02-crew.png",
+        "assets/promo/zh-CN/paseo-bots.mp4",
+        "assets/promo/zh-CN/01-friday.png",
+        "assets/promo/zh-CN/03-sidebar.png",
+        "assets/promo/zh-CN/04-review.png",
+        "assets/promo/zh-CN/05-copy.png",
+        "assets/promo/zh-CN/06-report.png",
+        "assets/promo/zh-CN/07-return.png",
+        "assets/promo/zh-CN/08-together.png",
+        "assets/promo/zh-CN/09-install.png"
+      ]
     }
   },
   "icon": "assets/icon.png",
@@ -23,12 +39,15 @@
     ]
   ],
   "media": [
-    "assets/screenshots/sidebar-and-chat.png",
-    "assets/screenshots/bot-delegation.png",
-    "assets/screenshots/bot-advanced.png",
-    "assets/screenshots/bot-profile.png",
-    "assets/screenshots/bot-memory.png",
-    "assets/screenshots/bot-skills.png",
-    "assets/screenshots/bot-schedules.png"
+    "assets/promo/en/02-crew.png",
+    "assets/promo/en/paseo-bots.mp4",
+    "assets/promo/en/01-friday.png",
+    "assets/promo/en/03-sidebar.png",
+    "assets/promo/en/04-review.png",
+    "assets/promo/en/05-copy.png",
+    "assets/promo/en/06-report.png",
+    "assets/promo/en/07-return.png",
+    "assets/promo/en/08-together.png",
+    "assets/promo/en/09-install.png"
   ]
 }
