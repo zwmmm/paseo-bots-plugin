@@ -10,6 +10,26 @@ Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferenc
 
 [Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
 
+[**▶ Watch the 26-second video**](assets/promo/en/paseo-bots.mp4)
+
+<table>
+  <tr>
+    <td width="33%"><a href="assets/promo/en/01-friday.png"><img src="assets/promo/en/01-friday.png" alt="Friday at 5:59 PM with three last-minute requests" width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/02-crew.png"><img src="assets/promo/en/02-crew.png" alt="Just you. A whole crew." width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/03-sidebar.png"><img src="assets/promo/en/03-sidebar.png" alt="Ally, Scout, Penny and Dash in the Paseo sidebar" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="assets/promo/en/04-review.png"><img src="assets/promo/en/04-review.png" alt="Scout spots a double charge during a pull request review" width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/05-copy.png"><img src="assets/promo/en/05-copy.png" alt="Penny remembers to keep release notes to three lines" width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/06-report.png"><img src="assets/promo/en/06-report.png" alt="Dash prepares a weekly update every Friday at 6 PM" width="100%"></a></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="assets/promo/en/07-return.png"><img src="assets/promo/en/07-return.png" alt="The finished weekly report appears in chat" width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/08-together.png"><img src="assets/promo/en/08-together.png" alt="Ally and the crew of personal Bots" width="100%"></a></td>
+    <td width="33%"><a href="assets/promo/en/09-install.png"><img src="assets/promo/en/09-install.png" alt="Find Paseo Bots in the plugin catalog" width="100%"></a></td>
+  </tr>
+</table>
+
 ## Install and set up
 
 Enable plugins on your Paseo host. Install **Paseo Bots** from the [Paseo Plugin Marketplace](https://paseo.sh/plugins/zwmmm/personal-assistants) or run this command to install directly from GitHub.
@@ -53,6 +73,8 @@ Sign-in uses `User.Read`, `Mail.Read`, and `offline_access`. Grant `Mail.Send` s
 
 ## Bots and delegation
 
+The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a Bot or focus its settings button. On touch layouts, the button stays visible.
+
 - **Chat and profiles.** Open or resume Bot chats from the sidebar and see running, waiting, and unread states. Set a name, avatar, color, role, and delegation note. New chats use the Bot's chosen provider, model, thinking level, permission mode, and supported provider options. Each connected host stores its own Bot data.
 - **Memory.** Ask a Bot to remember, update, or forget information. Search, filter, edit, pin, archive, or restore memories in settings. Disable memory per Bot or automatic extraction for the host.
 - **Private Skills and tools.** Save repeatable workflows in chat or settings. Enable, disable, restore, or delete Skills. Import Skills from public GitHub repositories, skills.sh, or a folder on the Bot's host. Bot sessions can use [private MCP servers](docs/agent-guide.md#08-private-mcp) when the host and provider support the configured connection.
@@ -82,14 +104,6 @@ For remote senders, forward `/bot-events/` through your HTTPS reverse proxy to t
 - **Generic webhook.** Send a POST with `Authorization: Bearer <token>`. Set an `Idempotency-Key` and reuse it when retrying the same delivery.
 
 </details>
-
-## Screenshots
-
-![Paseo Bots in the sidebar, with a Bot chat and its settings](assets/paseo-bots-promo.png)
-
-The sidebar and dialogs follow Paseo's theme and support English and Simplified Chinese. On desktop, hover over a Bot or focus its settings button. On touch layouts, the button stays visible.
-
-[Sidebar and chat](assets/screenshots/sidebar-and-chat.png) · [Delegation](assets/screenshots/bot-delegation.png) · [Advanced configuration](assets/screenshots/bot-advanced.png) · [Profile](assets/screenshots/bot-profile.png) · [Memory](assets/screenshots/bot-memory.png) · [Skills](assets/screenshots/bot-skills.png) · [Schedules](assets/screenshots/bot-schedules.png)
 
 ## Contribute
 
