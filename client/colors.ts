@@ -16,7 +16,7 @@ export function toHsv(hex: string): Hsv {
   return { hue: (sector * 60 + 360) % 360, saturation: chroma / value, value };
 }
 
-function luminance(hex: string) {
+export function luminance(hex: string) {
   const [red, green, blue] = srgbChannels(hex).map((channel) =>
     channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;

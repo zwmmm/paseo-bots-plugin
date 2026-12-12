@@ -6,6 +6,7 @@ import type { PaseoAgentTimelineHandle } from "@getpaseo/client";
 import { z } from "zod";
 import { REVIEW_KIND, reviewRow, type ReviewReceipt, type ReviewRow } from "../shared/bots.ts";
 import { createSerialQueue } from "./serial-queue.ts";
+import { missingTimelineItems } from "./timeline.ts";
 import { readJson, writeJson } from "./json-file.ts";
 
 type Chat = { id: string; timeline: Pick<PaseoAgentTimelineHandle, "append" | "refetch"> };
@@ -67,21 +68,9 @@ export function createReviewTimeline(root: Promise<string>) {
       return anchor;
     }),
     restore: (chat: Chat) => serialize(async () => {
-      const missing = new Map((await read(await file(chat.id))).map((row) => [row.id, row]));
-      if (!missing.size) return;
-      let page = await chat.timeline.refetch({ direction: "tail", projection: "canonical" });
-      for (;;) {
-        if (page.error) throw new Error(page.error);
-        for (const { item } of page.entries) {
-          if (item.type !== "plugin" || item.kind !== REVIEW_KIND) continue;
-          const saved = missing.get(item.id);
-          const current = reviewRow.safeParse(item.data);
-          if (saved && current.success && isDeepStrictEqual(saved, current.data)) missing.delete(item.id);
-        }
-        if (!missing.size || !page.hasOlder || !page.startCursor) break;
-        page = await chat.timeline.refetch({ direction: "before", cursor: page.startCursor, projection: "canonical" });
-      }
-      for (const data of missing.values()) await append(chat, data);
+      const missing = await missingTimelineItems(chat.timeline, REVIEW_KIND, await read(await file(chat.id)), (saved, data) =>
+        isDeepStrictEqual(saved, reviewRow.safeParse(data).data));
+      for (const data of missing) await append(chat, data);
     }).catch((error) => console.warn("Could not restore review timeline", chat.id, error)),
   };
 }

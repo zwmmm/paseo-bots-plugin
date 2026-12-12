@@ -3,8 +3,7 @@ import { readdir, rm, stat } from "node:fs/promises";
 import type { MailSnapshot, MailTrigger } from "../shared/mail.ts";
 import { join } from "node:path";
 import type { EventTask, EventTaskMutation } from "../shared/event-tasks.ts";
-import { createSerialQueue } from "./serial-queue.ts";
-import { readJson, writeJson } from "./json-file.ts";
+import { createJsonStore, readJson, writeJson } from "./json-file.ts";
 
 export type MailCursor = { kind: "imap"; validity: string; uid: number } |
   { kind: "graph"; url: string; since: string; syncedAt: string; initial?: boolean; rebuilding?: boolean; gap?: boolean; roundStartedAt?: string };
@@ -39,17 +38,7 @@ function publicTask({ botId: _bot, secret: _secret, mailCursor: _cursor, mailIde
 export function createEventTasks(root: string, onActivityChange?: () => void) {
   const file = join(root, "event-tasks.json");
   const snapshots = join(root, "mail", "snapshots");
-  const queue = createSerialQueue();
-  const read = () => readJson<State>(file, { tasks: [], runs: {} });
-  function mutate<T>(update: (state: State) => T | undefined | Promise<T | undefined>) {
-    return queue(async () => {
-      const state = await read();
-      const result = await update(state);
-      if (result === undefined) return;
-      await writeJson(file, state, { flush: true });
-      return result;
-    });
-  }
+  const { read, mutate } = createJsonStore<State>(file, () => ({ tasks: [], runs: {} }));
   function owned(state: State, botId: string, id: string, revision?: number) {
     const task = state.tasks.find((task) => task.botId === botId && task.id === id);
     if (!task) throw new Error("TASK_NOT_FOUND");

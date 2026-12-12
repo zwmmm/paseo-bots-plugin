@@ -28,7 +28,7 @@ import { createEventWorker } from "./server/event-worker";
 import { readEventResultText, shortEventError } from "./server/event-results";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
-  REVIEW_KIND, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, eventTaskActions, type Bot, type HubBindingPreview, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskAgent, type TaskChange, type TaskPermissions } from "./shared/bots";
+  REVIEW_KIND, SCHEDULE_RESULT_KIND, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, eventTaskActions, type Bot, type HubBindingPreview, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskChange, type TaskPermissions } from "./shared/bots";
 import { listAgentOptions, preferredAgentConfig, resolveAgentSelection, selectAgentConfig, validateTaskAgent } from "./server/agent-config";
 import { createMemoryStore } from "./server/memory";
 import { EXTRACTOR_METADATA_KEY, extractTurnMemories } from "./server/memory-extractor";
@@ -37,7 +37,8 @@ import { botImportErrors, createBotImports } from "./server/bot-import";
 import { createSkills } from "./server/skills";
 import { applyTaskChange, editTask, expiredBotScheduleRegistration, finishedScheduleRuns, localDaemon, moveTasks, prepareNewBotSchedule, previewTaskChange, removeTasks,
   TaskRunFailedError, updateTaskPermissions } from "./server/schedules";
-import { appendScheduleReport, createScheduleReportStore, missingScheduleReports, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
+import { missingTimelineItems } from "./server/timeline";
+import { appendScheduleReport, createScheduleReportStore, readScheduleReportText, restoreScheduleTimeline, type ScheduleReport } from "./server/schedule-reports";
 import { createReviews, reviewName, type ReviewInput } from "./server/reviews";
 import { BotCreationTaskError } from "./server/bot-creation";
 import { createReviewTimeline } from "./server/review-timeline";
@@ -584,20 +585,11 @@ export default function contribute(server: PluginServerContext) {
 
   async function publishMailActivations(botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
     await (await mailDrafts).publishActivations(botId, agent.id, async (pending) => {
-      const missing = new Map(pending.map((receipt) => ["mail-event-active:" + receipt.id, receipt]));
-      const timeline = agent.timeline;
-      let page = await timeline.refetch({ direction: "tail", projection: "canonical" });
-      for (;;) {
-        if (page.error) throw new Error(page.error);
-        for (const { item } of page.entries) {
-          if (item.type === "plugin" && item.kind === MAIL_CARD_KIND) missing.delete(item.id);
-        }
-        if (!missing.size || !page.hasOlder || !page.startCursor) break;
-        page = await timeline.refetch({ direction: "before", cursor: page.startCursor, projection: "canonical" });
-      }
-      for (const [id, receipt] of missing) {
+      const { timeline } = agent;
+      const receipts = pending.map(({ id, ...receipt }) => ({ ...receipt, id: "mail-event-active:" + id }));
+      for (const { id, taskId, line } of await missingTimelineItems(timeline, MAIL_CARD_KIND, receipts)) {
         await timeline.append({ type: "plugin", kind: MAIL_CARD_KIND, version: 1, id,
-          data: { botId, id: receipt.taskId, kind: "event-active", line: receipt.line } });
+          data: { botId, id: taskId, kind: "event-active", line } });
       }
     });
   }
@@ -775,17 +767,11 @@ export default function contribute(server: PluginServerContext) {
       throw new Error("INVALID_SKILL_SOURCE");
     }
     const skills = createSkills(store.workspace(botId), await dataPath);
-    let result: Skill[];
-    switch (input.action) {
-      case "list": return skills.list();
-      case "preview": return skills.preview(input.source);
-      case "import": result = await skills.import(input.source, input.selected, input.revision); break;
-      case "create":
-      case "edit": result = await skills.write(input, source, input.action === "create"); break;
-      case "toggle": result = await skills.toggle(input.id, input.enabled); break;
-      case "delete": result = await skills.remove(input.id); break;
-      case "restore": result = await skills.restore(input.id, source); break;
-    }
+    if (input.action === "list") return skills.list();
+    if (input.action === "preview") return skills.preview(input.source);
+    if (input.action === "create" || input.action === "edit") await skills.commitWrite(input, source, input.action === "create");
+    else await skills.commitManagement(input, source);
+    const result = await skills.list();
     notify({ id: botId, area: "skills" });
     return result;
   }
@@ -830,30 +816,35 @@ export default function contribute(server: PluginServerContext) {
     if (taskId && pendingRuns.get(botId + ":" + taskId) === "running") throw new Error("ASSISTANT_BUSY");
   }
 
+  async function prepareTaskSave(paseo: Paseo, bot: Assistant, input: Extract<TaskChange, { action: "save" }>, reviewAgentId?: string) {
+    const { id, agent: selected } = input;
+    const usesProfile = !id && bot.agentConfig && "profileId" in bot.agentConfig;
+    if ((selected && !("provider" in selected)) || (!selected && usesProfile)) {
+      throw new Error("SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED");
+    }
+    if (usesProfile && !selected?.model) throw new Error("SCHEDULE_EXPLICIT_MODEL_REQUIRED");
+    const needsChat = !bot.agentId || (!id && !selected && !bot.agentConfig);
+    const opened = !reviewAgentId && needsChat ? await open(paseo, bot) : null;
+    const agentId = reviewAgentId ?? opened?.id ?? bot.agentId;
+    if (id && !selected) return { input, agentId };
+
+    let agent = selected;
+    if (!id && (reviewAgentId || !agent)) agent = scheduleAgentDefaults(bot.agentConfig, agent);
+    if (!agent) {
+      const handle = reviewAgentId ? paseo.agents.ref(reviewAgentId) : opened;
+      const provider = (await handle?.refresh())?.agent.provider;
+      if (!provider) throw new Error("TASK_AGENT_UNAVAILABLE");
+      agent = { provider };
+    }
+    await validateTaskAgent(paseo.providers, agent, (await ready).workspace(bot.id));
+    return { input: { ...input, agent }, agentId };
+  }
+
   async function manageTasks(paseo: Paseo, bot: Assistant,
     input: TaskChange | { action: "list" } | TaskPermissions) {
     if (input.action !== "list") assertTaskAvailable(bot.id, input.id);
     let agentId = bot.agentId;
-    if (input.action === "save") {
-      const selected = input.agent;
-      if ((selected && !("provider" in selected)) ||
-        (!selected && !input.id && bot.agentConfig && "profileId" in bot.agentConfig)) {
-        throw new Error("SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED");
-      }
-      if (!input.id && bot.agentConfig && "profileId" in bot.agentConfig && !selected?.model) {
-        throw new Error("SCHEDULE_EXPLICIT_MODEL_REQUIRED");
-      }
-      const handle = !agentId || (!input.id && !selected && !bot.agentConfig) ? await open(paseo, bot) : null;
-      agentId = handle?.id ?? agentId;
-      if (selected || !input.id) {
-        const defaults = selected ?? scheduleAgentDefaults(bot.agentConfig);
-        const provider = defaults?.provider ?? (await handle?.refresh())?.agent.provider;
-        if (!provider) throw new Error("TASK_AGENT_UNAVAILABLE");
-        const agent = defaults ?? { provider };
-        await validateTaskAgent(paseo.providers, agent, (await ready).workspace(bot.id));
-        input = { ...input, agent };
-      }
-    }
+    if (input.action === "save") ({ input, agentId } = await prepareTaskSave(paseo, bot, input));
     const owner = await taskOwner(bot, agentId);
     const tasks = await withLocalDaemon(async (client) => {
       if (input.action !== "permissions") return editTask(client, owner, input);
@@ -894,12 +885,12 @@ export default function contribute(server: PluginServerContext) {
           const selected = imports.map(({ id }) => id);
           return {
             preview: { kind: "skill.manage", action: "import", owner, skills: imports }, revision,
-            apply: () => skills.commitManagement({ ...change, selected, revision }),
+            apply: () => skills.commitManagement({ ...change, selected, revision }, "bot"),
           };
         }
         return {
           ...await skills.inspectSkillChange(change, owner),
-          apply: () => skills.commitManagement(change),
+          apply: () => skills.commitManagement(change, "bot"),
         };
       },
     };
@@ -913,21 +904,7 @@ export default function contribute(server: PluginServerContext) {
         const bot = await store.get(botId);
         await assertBotAgent(paseo, store, bot, agentId);
         const owner = await taskOwner(bot, agentId);
-        let change = requested;
-        if (change.action === "save" && (change.agent || !change.id)) {
-          if ((change.agent && !("provider" in change.agent)) || (!change.agent && !change.id && bot.agentConfig && "profileId" in bot.agentConfig)) {
-            throw new Error("SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED");
-          }
-          const selected = change.id ? change.agent : scheduleAgentDefaults(bot.agentConfig, change.agent);
-          if (!change.id && bot.agentConfig && "profileId" in bot.agentConfig && !selected?.model) {
-            throw new Error("SCHEDULE_EXPLICIT_MODEL_REQUIRED");
-          }
-          const provider = selected?.provider ?? (await paseo.agents.ref(agentId).refresh())?.agent.provider;
-          if (!provider) throw new Error("TASK_AGENT_UNAVAILABLE");
-          const agent = selected ?? { provider };
-          await validateTaskAgent(paseo.providers, agent, store.workspace(botId));
-          change = { ...change, agent };
-        }
+        const change = requested.action === "save" ? (await prepareTaskSave(paseo, bot, requested, agentId)).input : requested;
         const prepared = await withLocalDaemon((client) => previewTaskChange(client, owner, change));
         return {
           ...prepared,
@@ -2133,7 +2110,7 @@ export default function contribute(server: PluginServerContext) {
         if (change.action === "list_event_sources") return { sources: eventSources };
         if (change.action === "list_mail_connections") {
           return { connections: (await (await mailConnections).list(bot.id)).map(({ id, address, provider, folders, status, send }) =>
-            ({ id, address: address.slice(0, 1) + "…" + address.slice(address.lastIndexOf("@")), provider, folders, status, send })) };
+            ({ id, address: mask(address), provider, folders, status, send })) };
         }
         if (change.action === "list_mail_actions") {
           return { guidance: "Use mail_send with recipients and a draft. Sending requires the user to review it." };
@@ -2759,7 +2736,7 @@ export default function contribute(server: PluginServerContext) {
         try {
           const snapshot = (await chat.refresh())?.agent;
           if (snapshot) {
-            const [missing] = await missingScheduleReports(chat.timeline, [report]);
+            const [missing] = await missingTimelineItems(chat.timeline, SCHEDULE_RESULT_KIND, [report]);
             if (!missing || !snapshot.archivedAt) {
               if (report.agentId !== agentId) {
                 report = { id, agentId, at: report.at, data: report.data };

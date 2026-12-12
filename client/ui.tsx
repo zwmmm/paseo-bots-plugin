@@ -1,8 +1,9 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref, type RefObject } from "react";
 import type { PluginHostProps } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, View, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps } from "react-native";
+import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, View, useWindowDimensions, type LayoutChangeEvent, type ScrollView as NativeScrollView, type PressableStateCallbackType, type TextInput as NativeTextInput, type TextInputProps } from "react-native";
 import type { Bot } from "../shared/bots";
+import { luminance, readableMuted } from "./colors";
 import type { AssistantData } from "./data";
 import { Alert } from "./rnr/alert";
 import { Avatar } from "./rnr/avatar";
@@ -62,8 +63,10 @@ export function ModalState({ theme, text, icon, children, error }: {
   theme: Theme; text: string; icon: string; children?: ReactNode; error?: boolean;
 }) {
   return <View style={{ paddingVertical: 32, paddingHorizontal: 16, gap: 12, alignItems: "center", justifyContent: "center" }}>
-    <Icon name={icon} size={18} color={theme.colors.foregroundMuted} />
-    {error ? <Status theme={theme} text={text} /> : <ModalText theme={theme} muted>{text}</ModalText>}
+    <View style={{ alignItems: "center", flexDirection: error ? "row" : "column", gap: error ? 8 : 12, maxWidth: "100%" }}>
+      <Icon name={icon} size={18} color={error ? theme.colors.statusDanger : theme.colors.foregroundMuted} />
+      {error ? <Status theme={theme} text={text} /> : <ModalText theme={theme} muted>{text}</ModalText>}
+    </View>
     {children && <View style={{ ...wrapRow, justifyContent: "center", marginTop: 4 }}>{children}</View>}
   </View>;
 }
@@ -93,47 +96,65 @@ const portraitGeometry: Record<Bot["portrait"], PortraitGeometry> = {
     eyes: { x: .47, top: .46, width: .19, rightWidth: .23, height: .12 } },
 };
 
-export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "color">; size?: number }) {
+export function Portrait({ bot, size = 36, reading, greeting }: {
+  bot: Pick<Bot, "portrait" | "color">; size?: number; reading?: Animated.Value; greeting?: Animated.Value;
+}) {
   const { color, portrait } = bot;
-  const rgb = [1, 3, 5].map((part) => parseInt(color.slice(part, part + 2), 16) / 255);
-  const light = rgb.map((value) => value < 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  const eyeColor = 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2] > 0.18 ? "#15231D" : "#FFFAF3";
+  const eyeColor = luminance(color) > 0.18 ? "#15231D" : "#FFFAF3";
   const { body, eyes } = portraitGeometry[portrait];
   const leftEye = Math.max(2, size * eyes.width);
   const rightEye = Math.max(2, size * (eyes.rightWidth ?? eyes.width));
   const eyeGap = size * .09;
   const eyeStyle = { height: Math.max(2, size * eyes.height), borderRadius: 999, backgroundColor: eyeColor };
+  const Layer = reading || greeting ? Animated.View : View;
+  const gaze = [0, 5, 17, 22, 28, 33, 44, 49, 61, 66, 72, 77, 87, 92, 100];
+  const nod = [0, 40, 75, 100];
   return (
-    <Avatar accessible={false} size={size}>
-      <View style={{ position: "absolute", top: size * body.top, left: size * (1 - body.width) / 2,
-        width: size * body.width, height: size * body.height, borderRadius: size * body.radius,
-        borderBottomLeftRadius: size * (body.bottomRadius ?? body.radius),
-        borderBottomRightRadius: size * (body.bottomRadius ?? body.radius),
-        backgroundColor: color, transform: body.rotation ? [{ rotate: body.rotation }] : undefined }} />
-      <View style={{ position: "absolute", top: size * eyes.top, left: size * eyes.x - (leftEye + eyeGap + rightEye) / 2,
-        flexDirection: "row", gap: eyeGap }}>
-        <View style={{ ...eyeStyle, width: leftEye }} />
-        <View style={{ ...eyeStyle, width: rightEye }} />
-      </View>
-    </Avatar>
+    <Layer style={{ transform: reading || greeting ? [
+      { translateY: reading?.interpolate({
+        inputRange: [0, 6, 19, 25, 31, 44, 50, 56, 69, 75, 81, 94, 100],
+        outputRange: [0, -.25, -1.75, -2, -1.75, -.25, 0, -.25, -1.75, -2, -1.75, -.25, 0],
+      }) ?? 0 },
+      { translateY: greeting?.interpolate({ inputRange: nod, outputRange: [0, 1.5, -.5, 0] }) ?? 0 },
+      { scaleX: greeting?.interpolate({ inputRange: nod, outputRange: [1, 1.04, 1, 1] }) ?? 1 },
+      { scaleY: greeting?.interpolate({ inputRange: nod, outputRange: [1, .92, 1, 1] }) ?? 1 },
+    ] : undefined }}>
+      <Avatar accessible={false} size={size}>
+        <View style={{ position: "absolute", top: size * body.top, left: size * (1 - body.width) / 2,
+          width: size * body.width, height: size * body.height, borderRadius: size * body.radius,
+          borderBottomLeftRadius: size * (body.bottomRadius ?? body.radius),
+          borderBottomRightRadius: size * (body.bottomRadius ?? body.radius),
+          backgroundColor: color, transform: body.rotation ? [{ rotate: body.rotation }] : undefined }} />
+        <Layer style={{ position: "absolute", top: size * eyes.top, left: size * eyes.x - (leftEye + eyeGap + rightEye) / 2,
+          flexDirection: "row", gap: eyeGap, transform: reading || greeting ? [
+            { translateX: reading?.interpolate({ inputRange: gaze, outputRange: [0, -2, -2, 0, 0, 1.5, 1.5, -2, -2, -.5, -.5, 1, 1, 0, 0] }) ?? 0 },
+            { translateY: reading?.interpolate({ inputRange: [0, 5, 44, 49, 100], outputRange: [0, -1.75, -1.75, 0, 0] }) ?? 0 },
+            { scaleY: greeting?.interpolate({ inputRange: [0, 20, 42, 52, 74, 100], outputRange: [1, 1, .2, .2, 1, 1] }) ?? 1 },
+          ] : undefined }}>
+          <View style={{ ...eyeStyle, width: leftEye }} />
+          <View style={{ ...eyeStyle, width: rightEye }} />
+        </Layer>
+      </Avatar>
+    </Layer>
   );
 }
 
-export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet, outline, accessibleLabel, compact, matchField }: {
+export function Button({ theme, label, onPress, icon, primary, danger, disabled, iconOnly, busy, quiet, outline, accessibleLabel, compact, matchField, fullWidth }: {
   theme: Theme; label: string; onPress(): void; icon?: string; primary?: boolean; danger?: boolean;
-  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean; outline?: boolean; accessibleLabel?: string; compact?: boolean; matchField?: boolean;
+  disabled?: boolean; iconOnly?: boolean; busy?: boolean; quiet?: boolean; outline?: boolean; accessibleLabel?: string; compact?: boolean; matchField?: boolean; fullWidth?: boolean;
 }) {
   const { colors } = theme;
   const { fontFamily, fontSize, target } = useUiMetrics();
   const size = matchField ? fieldMinHeight(target, fontSize) : compact ? Math.max(28, Math.ceil(fontSize * 1.4)) : target;
   const [focused, setFocused] = useState(false);
   const filled = primary && !danger;
-  const tint = filled ? colors.accentForeground : danger && primary ? colors.statusDanger
+  const tint = filled ? colors.accentForeground : danger ? colors.statusDanger
     : quiet || iconOnly ? colors.foregroundMuted : colors.foreground;
   return (
     <RnrButton accessibilityLabel={accessibleLabel ?? label} accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} hitSlop={compact ? 8 : undefined} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => ({
+        ...(fullWidth && { alignSelf: "stretch" as const, width: "100%" as const }),
         maxWidth: "100%", minHeight: size, minWidth: size, paddingHorizontal: iconOnly ? 0 : compact ? 8 : 12,
         backgroundColor: filled ? colors.accent : pressed || hovered ? colors.surface2 : iconOnly || quiet || outline ? "transparent" : colors.surface1,
         borderWidth: 1, borderRadius: 8,
@@ -145,7 +166,8 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
         borderWidth: 2, borderRadius: 11, borderColor: colors.foreground,
       }} />}
       {busy ? <ActivityIndicator size={14} color={tint} /> : icon && <Icon name={icon} size={16} color={tint} />}
-      {!iconOnly && <Text style={{ flexShrink: 1, color: tint, fontWeight: primary ? "600" : "500", fontFamily,
+      {!iconOnly && <Text style={{ flexShrink: 1, textAlign: "center", ...(Platform.OS === "web" && { overflowWrap: "anywhere" as const }),
+        color: tint, fontWeight: primary ? "600" : "500", fontFamily,
         fontSize: compact ? Math.max(10, fontSize - 2) : fontSize }}>{label}</Text>}
     </RnrButton>
   );
@@ -173,6 +195,100 @@ export function CardTitle({ theme, icon, tone, children }: {
   return <View style={row}>
     <View aria-hidden style={{ flexShrink: 0 }}><Icon name={icon} size={16} color={tone ?? theme.colors.foregroundMuted} /></View>
     <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} strong wrap>{children}</ModalText></View>
+  </View>;
+}
+
+export function NoticeCard({ theme, testID, title, icon = "Zap", tone, action, subtitle, children }: {
+  theme: Theme; testID: string; title: string; icon?: string; tone?: string; action?: ReactNode; subtitle?: string; children?: ReactNode;
+}) {
+  const { fontSize, inset } = useUiMetrics();
+  const [narrow, setNarrow] = useState(inset === 16);
+  const subtitleHeight = Math.ceil(fontSize * 1.5);
+  return <Card testID={testID} accessibilityLiveRegion="polite" onLayout={({ nativeEvent }) => setNarrow(nativeEvent.layout.width < 440)} style={{
+    gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: narrow ? 12 : 16,
+  }}>
+    <View style={{ ...wrapRow, columnGap: 12, rowGap: 8 }}>
+      <View testID={testID + "-title"} style={{
+        flexDirection: "column", flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: "100%",
+        ...(subtitle && { paddingBottom: subtitleHeight + 4, position: "relative" }),
+      }}>
+        <CardTitle {...{ theme, icon, tone }}>{title}</CardTitle>
+        {subtitle && <View style={{ position: "absolute", start: 0, end: 0, bottom: 0 }}>
+          <ModalText theme={theme} muted numberOfLines={1}>{subtitle}</ModalText>
+        </View>}
+      </View>
+      {action && <View testID={testID + "-action"} style={{ flexShrink: 0, maxWidth: "100%", marginStart: "auto" }}>{action}</View>}
+    </View>
+    {children && <View testID={testID + "-body"} style={{ gap: 4 }}>{children}</View>}
+  </Card>;
+}
+
+export function SettingsTabs<T extends string>({ theme, tabs, label, selected, onSelect, accessibilityLabel }: {
+  theme: Theme; tabs: readonly T[]; label(tab: T): string; selected: T; onSelect(tab: T): void; accessibilityLabel?: string;
+}) {
+  const { target } = useUiMetrics();
+  const scroll = useRef<NativeScrollView>(null);
+  const [width, setWidth] = useState(0);
+  const positions = useRef(new Map<T, { x: number; width: number }>());
+  function reveal(tab: T) {
+    const item = positions.current.get(tab);
+    if (width && item) scroll.current?.scrollTo({ x: Math.max(0, item.x + (item.width - width) / 2), animated: false });
+  }
+  useLayoutEffect(() => reveal(selected), [selected, width]);
+  return <ScrollView ref={scroll} horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist"
+    accessibilityLabel={accessibilityLabel} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+    style={{ flexGrow: 0, borderBottomWidth: 1, borderBottomColor: theme.colors.border }}
+    contentContainerStyle={{ flexGrow: 1, gap: 4 }}>
+    {tabs.map((tab) => <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: selected === tab }}
+      onLayout={({ nativeEvent }) => {
+        positions.current.set(tab, nativeEvent.layout);
+        if (tab === selected) reveal(tab);
+      }}
+      onPress={() => onSelect(tab)} onFocus={() => reveal(tab)}
+      style={({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => ({
+        minHeight: target, flexGrow: 1, alignItems: "center", justifyContent: "center",
+        padding: 4, borderBottomWidth: 2, borderBottomColor: selected === tab ? theme.colors.foreground : "transparent",
+        backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
+      })}>
+      <ModalText theme={theme} numberOfLines={1} muted={selected !== tab} strong={selected === tab}>{label(tab)}</ModalText>
+    </Pressable>)}
+  </ScrollView>;
+}
+
+export function useFieldLayout() {
+  const { inset, fontSize } = useUiMetrics();
+  const { fontScale = 1 } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const narrow = width ? width < 396 * Math.max(1, fontSize * fontScale / 14) : inset === 16;
+  const onLayout = ({ nativeEvent }: LayoutChangeEvent) => setWidth(nativeEvent.layout.width);
+  return { narrow, onLayout };
+}
+
+export function FieldRow({ narrow, children }: { narrow: boolean; children: ReactNode }) {
+  return <View style={{ flexDirection: narrow ? "column" : "row", columnGap: 10, rowGap: 12 }}>{children}</View>;
+}
+
+export function FieldGroup({ theme, narrow, title, testID, children }: {
+  theme: Theme; narrow?: boolean; title?: string; testID?: string; children: ReactNode;
+}) {
+  const { inset } = useUiMetrics();
+  return <Card testID={testID} style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: (narrow ?? inset === 16) ? 12 : 16, gap: 12 }}>
+    {title && <ModalText theme={theme} strong>{title}</ModalText>}
+    {children}
+  </Card>;
+}
+
+export function ReadField({ theme, label, children, column, labelWidth }: {
+  theme: Theme; label: string; children: ReactNode; column?: boolean; labelWidth?: number;
+}) {
+  const { foregroundMuted, foreground, surface2 } = theme.colors;
+  return <View style={{
+    flexDirection: "row", alignItems: "baseline", ...(column && { flex: 1 }), gap: labelWidth ? 12 : 8, minWidth: 0, maxWidth: "100%",
+  }}>
+    <View style={{ flexShrink: 0, width: labelWidth, maxWidth: "60%" }}>
+      <ModalText theme={theme} wrap color={readableMuted(foregroundMuted, foreground, surface2)}>{label}</ModalText>
+    </View>
+    <View style={{ flexShrink: 1, minWidth: 0 }}>{children}</View>
   </View>;
 }
 
@@ -219,14 +335,14 @@ export function SettingsCard({ theme, testID, children }: { theme: Theme; testID
 export function ActionBar({ leading, children }: { leading?: ReactNode; children: ReactNode }) {
   return <CardFooter style={{ ...wrapRow,
     justifyContent: leading ? "space-between" : "flex-end", paddingTop: 8 }}>
-    {leading && <View style={wrapRow}>{leading}</View>}
-    <View style={{ ...wrapRow, justifyContent: "flex-end", marginLeft: "auto" }}>{children}</View>
+    {leading && <View style={{ ...wrapRow, maxWidth: "100%" }}>{leading}</View>}
+    <View style={{ ...wrapRow, justifyContent: "flex-end", maxWidth: "100%", marginStart: "auto" }}>{children}</View>
   </CardFooter>;
 }
 
-export function ConfirmDelete({ theme, data, title, description, onCancel, onDelete, hideTitle }: {
+export function ConfirmDelete({ theme, data, title, description, onCancel, onDelete, hideTitle, confirmLabel }: {
   theme: Theme; data: Pick<AssistantData, "t" | "error" | "pending">;
-  title?: string; description?: string; hideTitle?: boolean; onCancel(): void; onDelete(): void;
+  title?: string; description?: string; hideTitle?: boolean; confirmLabel?: string; onCancel(): void; onDelete(): void;
 }) {
   const { t, error, pending } = data;
   return <View style={{ gap: 16 }}>
@@ -234,8 +350,8 @@ export function ConfirmDelete({ theme, data, title, description, onCancel, onDel
     {description && <Muted theme={theme}>{description}</Muted>}
     <Status theme={theme} text={error} />
     <ActionBar>
-      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onCancel} />
-      <Button theme={theme} label={t("remove")} primary danger busy={pending} onPress={onDelete} />
+      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} label={confirmLabel ?? t("remove")} primary danger busy={pending} onPress={onDelete} />
     </ActionBar>
   </View>;
 }
@@ -279,7 +395,7 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
   invalid?: boolean; icon?: string; describedBy?: string; hideLabel?: boolean;
   inputRef?: Ref<NativeTextInput>; error?: string; errorMessage?: boolean; secure?: boolean;
 }) {
-  const { fontSize } = useUiMetrics();
+  const { fontSize, monoFontFamily } = useUiMetrics();
   const errorId = useId();
   return (
     <View style={{ gap: 8 }}>
@@ -293,6 +409,7 @@ export function Field({ theme, label, placeholder, value, onChangeText, multilin
           placeholder={placeholder} placeholderTextColor={theme.colors.foregroundMuted}
           autoCapitalize={code ? "none" : "sentences"} autoCorrect={!code} textAlignVertical={multiline ? "top" : "center"}
           maxLength={maxLength} style={{
+            ...(code && !secure && { fontFamily: monoFontFamily }),
             ...(multiline && { minHeight: Math.max(96, Math.ceil(fontSize * 6)) }),
             ...(icon && { paddingStart: 36 }),
           }} />
@@ -410,7 +527,7 @@ export function Muted({ theme, children }: { theme: Theme; children: ReactNode }
 
 export function Status({ theme, text }: { theme: Theme; text?: string }) {
   const { fontFamily, fontSize } = useUiMetrics();
-  return text ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger, fontFamily, fontSize }}>{text}</Text> : null;
+  return text ? <Text accessibilityRole="alert" style={{ flexShrink: 1, color: theme.colors.statusDanger, fontFamily, fontSize }}>{text}</Text> : null;
 }
 
 export function Message({ theme, text }: { theme: Theme; text: string }) {

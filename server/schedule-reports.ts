@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { PaseoAgentTimelineHandle } from "@getpaseo/client";
 import type { z } from "zod";
 import { SCHEDULE_RESULT_KIND, type scheduledResult } from "../shared/bots.ts";
+import { missingTimelineItems } from "./timeline.ts";
 import { readJson, writeJson } from "./json-file.ts";
 
 type ReportTimeline = Pick<PaseoAgentTimelineHandle, "append" | "refetch">;
@@ -26,23 +27,8 @@ export function appendScheduleReport(timeline: ReportTimeline, report: ScheduleR
   return timeline.append({ type: "plugin", kind: SCHEDULE_RESULT_KIND, version: 1, id: report.id, data: report.data });
 }
 
-export async function missingScheduleReports(timeline: ReportTimeline, reports: ScheduleReport[]) {
-  const missing = new Map(reports.map((report) => [report.id, report]));
-  if (!missing.size) return [];
-  let page = await timeline.refetch({ direction: "tail", projection: "canonical" });
-  for (;;) {
-    if (page.error) throw new Error(page.error);
-    for (const { item } of page.entries) {
-      if (item.type === "plugin" && item.kind === SCHEDULE_RESULT_KIND) missing.delete(item.id);
-    }
-    if (!missing.size || !page.hasOlder || !page.startCursor) break;
-    page = await timeline.refetch({ direction: "before", cursor: page.startCursor, projection: "canonical" });
-  }
-  return [...missing.values()];
-}
-
 export async function restoreScheduleTimeline(timeline: ReportTimeline, reports: ScheduleReport[]) {
-  const missing = await missingScheduleReports(timeline, reports);
+  const missing = await missingTimelineItems(timeline, SCHEDULE_RESULT_KIND, reports);
   for (const report of missing.sort((a, b) => a.at.localeCompare(b.at))) {
     await appendScheduleReport(timeline, report);
   }

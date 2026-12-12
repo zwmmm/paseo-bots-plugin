@@ -2,7 +2,7 @@ import { MailRow, mailDeliveryLabel } from "./mail-settings";
 import { useQuery } from "@tanstack/react-query";
 import { useHosts, usePaseo, useTranslation, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Markdown, Modal } from "@getpaseo/plugin/client/ui";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Linking, View } from "react-native";
 import type { z } from "zod";
 import type { scheduledResult } from "../shared/bots";
@@ -19,14 +19,54 @@ type Props = PluginTimelineItemProps<z.infer<typeof scheduledResult>> & {
 
 export function ScheduledResult(props: Props) {
   const { item: { data }, theme, layout } = props;
-  const { t } = useTranslation(messages);
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-    {data.state === "completed" && data.hubUrl && !data.eventTaskId ? <Card style={{ gap: 8, paddingVertical: 8 }}>
-      <CardTitle theme={theme} icon="CircleCheck" tone={theme.colors.statusSuccess}>{data.name || t("scheduleResult")}</CardTitle>
-      {data.text && <Markdown>{data.text}</Markdown>}
-      <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />
-    </Card> : <ScheduleNotice {...props} />}
+    {data.state === "completed" && data.hubUrl && !data.eventTaskId
+      ? <ResultCard {...{ theme, data }}>{data.text && <Markdown>{data.text}</Markdown>}</ResultCard>
+      : <ScheduleNotice {...props} />}
   </UiMetrics>;
+}
+
+function ResultCard({ theme, data, divider, actions, children }: {
+  theme: Props["theme"]; data: Props["item"]["data"]; divider?: number;
+  actions?: ReactNode; children?: ReactNode;
+}) {
+  const { t, locale } = useTranslation(messages);
+  const [wide, setWide] = useState(false);
+  const { eventTaskId, state, hubUrl, startedAt } = data;
+  const time = startedAt && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt));
+  const status = state === "completed" ? "scheduleRunSucceeded" : state === "failed" ? "scheduleRunFailed"
+    : data.permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested";
+  const testID = eventTaskId ? "bot-event-run-receipt" : undefined;
+  const color = state === "completed" ? theme.colors.statusSuccess
+    : state === "permission" ? theme.colors.statusWarning : theme.colors.statusDanger;
+  const hub = hubUrl && <Button theme={theme} label={t("hubRunLink")} icon="ExternalLink"
+    onPress={() => void Linking.openURL(hubUrl).catch(() => undefined)} />;
+  return <Card testID={testID} accessibilityLiveRegion={eventTaskId ? "polite" : undefined}
+    onLayout={({ nativeEvent }) => setWide(nativeEvent.layout.width >= 440)}
+    style={{ borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: wide ? 16 : 12 }}>
+    <View style={{ ...wrapRow, columnGap: 12, rowGap: 4 }}>
+      <View testID={testID && testID + "-title"}
+        style={{ ...wrapRow, minWidth: 0, maxWidth: "100%", columnGap: 12, rowGap: 4 }}>
+        <View style={{ minWidth: 0, flexShrink: 1 }}>
+          <CardTitle theme={theme} icon={state === "completed" ? "CircleCheck" : state === "permission" ? "CircleAlert" : "CircleX"} tone={color}>
+            {data.name || t(eventTaskId ? "eventTaskResult" : "scheduleResult")}
+          </CardTitle>
+        </View>
+        <ModalText theme={theme} strong color={color}>{t(status)}</ModalText>
+      </View>
+      {time && <View style={{ marginStart: "auto" }}><ModalText theme={theme} muted size="caption">{time}</ModalText></View>}
+    </View>
+    {(children || actions || hub) && <View style={{ marginTop: 12, ...(wide && { ...wrapRow, alignItems: "flex-end" }), gap: 12 }}>
+      {divider && <View role="separator"
+        style={{ position: "absolute", top: 0, start: 0, end: 0, borderTopWidth: 1, borderTopColor: theme.colors.border }} />}
+      {children && <View testID={testID && testID + "-body"}
+        style={{ gap: 4, minWidth: 0, paddingTop: divider, ...(wide && { flexBasis: 220, flexGrow: 1, flexShrink: 1 }) }}>
+        {children}
+      </View>}
+      {(actions || hub) && <View testID={testID && testID + "-action"}
+        style={{ ...wrapRow, justifyContent: "flex-end", maxWidth: "100%", alignSelf: "flex-end", marginStart: "auto" }}>{actions}{hub}</View>}
+    </View>}
+  </Card>;
 }
 
 function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Props) {
@@ -36,11 +76,10 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   const hostId = host.id;
   const connected = useHosts().some(({ serverId, status }) => serverId === hostId && status === "online");
   const assistant = useAssistantData();
-  const [width, setWidth] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const childDismiss = useRef<(() => void) | null>(null);
-  const { botId, scheduleId, eventTaskId, runAgentId, startedAt, permissionStopped } = data;
+  const { botId, scheduleId, eventTaskId, runAgentId, permissionStopped } = data;
   const snapshot = useQuery({
     queryKey: ["mail-snapshot", hostId, botId, data.mailSnapshotId], retry: false, gcTime: 0,
     enabled: connected && mailOpen && !!botId && !!data.mailSnapshotId,
@@ -59,10 +98,6 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   const permission = data.state === "permission";
   const repairEvent = Boolean(eventTaskId && !permission && !runAgentId);
   const completed = data.state === "completed";
-  const eventTestID = eventTaskId ? "bot-event-run-receipt" : undefined;
-  const color = completed ? theme.colors.statusSuccess
-    : permission ? theme.colors.statusWarning : theme.colors.statusDanger;
-  const wide = width >= 440;
   const runs = useQuery({
     queryKey: ["schedule-run-agent", hostId, runAgentId], enabled: connected && !permission && Boolean(runAgentId), retry: false,
     queryFn: async () => (await paseo.agents.ref(runAgentId!).refresh())?.agent ?? null,
@@ -74,7 +109,6 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   const findTask = (entries = tasks.data?.tasks) => entries?.find((task) => task.id === scheduleId && task.status !== "completed");
   const eventTasks = useEventTasks({ data: assistant, id: botId ?? "", hostId }, connected && (permission || repairEvent) && Boolean(botId && eventTaskId));
   const task = eventTaskId ? eventTasks.data?.find(({ id }) => id === eventTaskId) : tasks.isSuccess ? findTask() : undefined;
-  const time = startedAt && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt));
   const action = connected && (permission || repairEvent ? botId && task?.agent : runAgentId && runs.isSuccess && runs.data);
   const detail = data.text.trim();
   const diagnostic = detail === "MCP_PROVIDER_UNSUPPORTED" ? t("mcpUnsupported")
@@ -84,8 +118,6 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   const markdown = completed && data.text.trim() ? data.text : "";
   const leadingDivider = /^(?:[ \t]*\r?\n)*---[ \t]*\r?\n[ \t]*\r?\n(?=[\s\S]*\S)/.exec(markdown);
   const body = leadingDivider ? markdown.slice(leadingDivider[0].length) : markdown;
-  const state = completed ? "scheduleRunSucceeded"
-    : permission ? (permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested") : "scheduleRunFailed";
 
   async function open() {
     if ((permission || repairEvent) && eventTaskId) {
@@ -111,40 +143,16 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
     icon={permission || repairEvent ? "Settings2" : "ArrowUpRight"} disabled={tasks.isFetching || runs.isFetching || eventTasks.isFetching}
     onPress={() => void open()} />;
   const openMail = connected && data.mailSnapshotId && <Button theme={theme} label={t("mailViewOriginal")} onPress={() => setMailOpen(true)} />;
-  const card = {
-    borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: wide ? 16 : 12,
-  };
   return <>
-    <Card testID={eventTestID} accessibilityLiveRegion={eventTaskId ? "polite" : undefined}
-      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={card}>
-      <View style={{ ...wrapRow, columnGap: 12, rowGap: 4 }}>
-        <View testID={eventTestID && eventTestID + "-title"}
-          style={{ ...wrapRow, minWidth: 0, maxWidth: "100%", columnGap: 12, rowGap: 4 }}>
-          <View style={{ minWidth: 0, flexShrink: 1 }}>
-            <CardTitle theme={theme} icon={completed ? "CircleCheck" : permission ? "CircleAlert" : "CircleX"} tone={color}>
-              {data.name || t(eventTaskId ? "eventTaskResult" : "scheduleResult")}
-            </CardTitle>
-          </View>
-          <ModalText theme={theme} strong color={color}>{t(state)}</ModalText>
-        </View>
-        {time && <View style={{ marginStart: "auto" }}><ModalText theme={theme} muted size="caption">{time}</ModalText></View>}
-      </View>
-      {(markdown || reason || permissionStopped || action || openMail || sendStatuses?.length || noSubmission) && <View style={{ marginTop: 12, gap: 12, flexDirection: wide ? "row" : "column" }}>
-        {leadingDivider && <View role="separator"
-          style={{ position: "absolute", top: 0, start: 0, end: 0, borderTopWidth: 1, borderTopColor: theme.colors.border }} />}
-        {(markdown || reason || permissionStopped || sendStatuses?.length || noSubmission) && <View testID={eventTestID && eventTestID + "-body"}
-          style={{ gap: 4, minWidth: 0, ...(wide && { flex: 1 }),
-            ...(leadingDivider && { paddingTop: 1 + (layout.compact ? 12 : 16) }) }}>
-          {body ? <Markdown>{body}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
-          {sendStatuses?.map((status, index) => <ModalText key={index} theme={theme} muted>{t(mailDeliveryLabel[status])}</ModalText>)}
-          {noSubmission && <ModalText theme={theme} muted>{t("mailNotSubmitted")}</ModalText>}
-          {permissionStopped && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
-        </View>}
-        {(button || openMail) && <View testID={eventTestID && eventTestID + "-action"}
-          style={{ ...wrapRow, gap: 8, maxWidth: "100%", alignSelf: "flex-end", marginStart: "auto" }}>{openMail}{button}</View>}
-      </View>}
-      {data.hubUrl && <HubActivity theme={theme} url={data.hubUrl} label={t("hubRunLink")} />}
-    </Card>
+    <ResultCard {...{ theme, data }} divider={leadingDivider ? 1 + (layout.compact ? 12 : 16) : undefined}
+      actions={(button || openMail) && <>{openMail}{button}</>}>
+      {(markdown || reason || permissionStopped || sendStatuses?.length || noSubmission) && <>
+        {body ? <Markdown>{body}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
+        {sendStatuses?.map((status, index) => <ModalText key={index} theme={theme} muted>{t(mailDeliveryLabel[status])}</ModalText>)}
+        {noSubmission && <ModalText theme={theme} muted>{t("mailNotSubmitted")}</ModalText>}
+        {permissionStopped && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
+      </>}
+    </ResultCard>
     {mailOpen && <Modal open title={t("mailViewOriginal")} onOpenChange={setMailOpen}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 20 }}>
         {snapshot.isPending ? <ModalLoading theme={theme} label={t("loading")} />
@@ -176,11 +184,4 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
       </Modal.Content>
     </Modal>}
   </>;
-}
-
-function HubActivity({ theme, url, label }: { theme: Props["theme"]; url: string; label: string }) {
-  return <View style={{ alignSelf: "flex-start" }}>
-    <Button theme={theme} quiet label={label} icon="ExternalLink"
-      onPress={() => void Linking.openURL(url).catch(() => undefined)} />
-  </View>;
 }

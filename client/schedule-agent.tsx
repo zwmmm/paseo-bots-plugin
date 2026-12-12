@@ -37,7 +37,7 @@ export function SchedulePermissionSettings({ task, agent, id, hostId, data, them
     <Muted theme={theme}>{t("schedulePermissionsFuture")}</Muted>
     <Status theme={theme} text={error} />
     <ActionBar>
-      <Button theme={theme} outline label={t("cancel")} onPress={onClose} disabled={pending} />
+      <Button theme={theme} quiet label={t("cancel")} onPress={onClose} disabled={pending} />
       <Button theme={theme} primary label={t("save")} busy={pending} disabled={modeId === (agent.modeId ?? "")}
         onPress={() => void change({ op: "tasks", id, hostId,
           change: "revision" in task ? { action: "update_event_task", id: task.id, revision: task.revision,

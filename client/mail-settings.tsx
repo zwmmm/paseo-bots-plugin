@@ -8,10 +8,10 @@ import { copyText, Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Image, Linking, Modal as NativeModal, Platform, Pressable, View } from "react-native";
 import { address, endpoint, mailFilters, mailOperators, mailPresets, mailProvider, mailRule, microsoft, providerForAddress,
   defaultMailExemptions, mailReviewAction, type MailReviewAction, type mailResponse, type MailChange, type MailConnection, type MailDevice, type MailFilters, type MailProvider, type MailRule, type MailStatus, type MailTrigger } from "../shared/mail";
-import { Select } from "./rnr/select";
+import { SelectField } from "./rnr/select";
 import { SelectPopup } from "./select-popup";
 import type { AssistantData } from "./data";
-import { ActionBar, Button, CollectionRow, ConfirmDelete, ConnectionStatus, Disclosure, ErrorDescription, Field, FormCard, Message, TextAction, ModalDismiss, ModalLoading, ModalText, Muted, SettingsCard, SettingsCardGrid, useUiMetrics, row, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CollectionRow, ConfirmDelete, ConnectionStatus, Disclosure, Field, FormCard, Message, TextAction, ModalDismiss, ModalLoading, ModalText, Muted, SettingsCard, SettingsCardGrid, useUiMetrics, row, wrapRow, type Theme } from "./ui";
 
 type Props = { theme: Theme; data: AssistantData; id: string; hostId?: string };
 type TextFor = AssistantData["t"];
@@ -59,20 +59,6 @@ export function MailRow({ theme, label, children }: { theme: Theme; label: strin
   return <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 12, minWidth: 0, maxWidth: "100%" }}>
     <View style={{ flexShrink: 0 }}><ModalText theme={theme} muted>{label}</ModalText></View>
     <View style={{ flexShrink: 1, minWidth: 0 }}><ModalText theme={theme} strong wrap>{children}</ModalText></View>
-  </View>;
-}
-export function MailSelect<Value extends string>({ theme, label, value, choices, onChange, disabled, inline, error, fieldLabel, displayValue, placeholder }: {
-  theme: Theme; label: string; value: Value; choices: readonly { value: Value; label: string }[];
-  onChange(value: Value): void; disabled?: boolean; inline?: boolean; error?: string; fieldLabel?: ReactNode; displayValue?: string; placeholder?: string;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const errorId = useId();
-  return <View style={{ ...(inline && { flexGrow: 1, flexBasis: 135 }), minWidth: 0, gap: 8 }}>
-    {fieldLabel ?? <ModalText theme={theme} strong size="caption">{label}</ModalText>}
-    <Select {...{ theme, label, value, choices, disabled, onChange, displayValue, placeholder, expanded }}
-      error={error} descriptionId={error ? errorId : undefined}
-      onToggle={() => setExpanded(!expanded)} onClose={() => setExpanded(false)} />
-    {error && <ErrorDescription id={errorId} text={error} />}
   </View>;
 }
 export function MailConnectForm({ theme, data, mail, initialAddress = "", existing, send = false, write = false, onConnected, onCancel }: Props & {
@@ -200,7 +186,7 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
         const detected = providerForAddress(value);
         if (detected && !existing) setProvider(detected);
       }} editable={!existing && !device && !busy} placeholder={t("mailAddressHint")} code maxLength={320} />
-      <MailSelect theme={theme} label={t("mailService")} value={provider}
+      <SelectField theme={theme} label={t("mailService")} value={provider}
         choices={mailProvider.options.map((value) => ({ value, label: t(providerLabel[value]) }))}
         disabled={!!existing || !!device || busy} onChange={(value) => { setProvider(value); setError(""); }} />
     </>}
@@ -216,7 +202,7 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
         </View>
         <View style={{ ...wrapRow, gap: 10, alignItems: "stretch" }}>
           <View style={{ flexGrow: 1, flexBasis: 135 }}><Field theme={theme} label={t("mailUser")} value={user} onChangeText={setUser} placeholder={email || t("mailAddressHint")} editable={!busy} code maxLength={320} /></View>
-          <MailSelect<"implicit" | "starttls"> theme={theme} inline label={t("mailTls")} value={tls} disabled={busy} onChange={setTls}
+          <SelectField<"implicit" | "starttls"> theme={theme} inline label={t("mailTls")} value={tls} disabled={busy} onChange={setTls}
             choices={[{ value: "implicit", label: t("mailImplicit") }, { value: "starttls", label: t("mailStartTls") }]} />
         </View>
       </>}
@@ -245,7 +231,7 @@ export function MailConnectForm({ theme, data, mail, initialAddress = "", existi
     </View>}
     {error && <Message theme={theme} text={error} />}
     <ActionBar>
-      {(device || onCancel) && <Button theme={theme} outline label={t("cancel")} disabled={busy}
+      {(device || onCancel) && <Button theme={theme} quiet label={t("cancel")} disabled={busy}
         onPress={() => { if (device) cancelDevice(); else onCancel?.(); }} />}
       {!device && !needsMicrosoftSetup && <Button theme={theme} label={label} primary busy={busy} onPress={() => void start()} />}
     </ActionBar>
@@ -271,7 +257,7 @@ export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, 
       {invalidAddress && <Message theme={theme} text={t("mailAddressInvalid")} />}
     </View>
     <ActionBar>
-      <Button theme={theme} outline label={t("cancel")} onPress={onCancel} />
+      <Button theme={theme} quiet label={t("cancel")} onPress={onCancel} />
       <Button theme={theme} primary label={t("connectMailNext")} onPress={() => {
         const parsed = address.safeParse(email);
         if (parsed.success) confirmAddress(parsed.data);
@@ -336,11 +322,11 @@ export function MailboxFields({ data, theme, mail, value, folder, onChange, init
   </View>;
   return <View style={{ gap: 8 }}>
     {(available.length > 0 || value) && <View style={{ ...wrapRow, gap: 10, alignItems: "stretch" }}>
-      <MailSelect theme={theme} inline label={t("mailSource")} value={value} disabled={locked}
+      <SelectField theme={theme} inline label={t("mailSource")} value={value} disabled={locked}
         placeholder={t("mailChoose")} displayValue={value && !connection ? selected ? mailboxLabel(selected) : t("mailAccountUnavailable") : undefined}
         choices={available.map((item) => ({ value: item.id, label: mailboxLabel(item) }))}
         onChange={(id) => { const next = available.find((connection) => connection.id === id); onChange(id, next ? preferredFolder(next) : ""); }} />
-      <MailSelect theme={theme} inline label={t("mailFolder")} value={folder} disabled={!connection || locked}
+      <SelectField theme={theme} inline label={t("mailFolder")} value={folder} disabled={!connection || locked}
         placeholder={t("mailFolderHint")}
         displayValue={folder && !connection?.folders.some(({ id }) => id === folder) ? t("mailFolderUnavailable") : undefined}
         choices={connection?.folders.map(({ id, name }) => ({ value: id, label: name })) ?? []}
@@ -400,10 +386,10 @@ export function MailFilterEditor({ theme, t, filters, onChange, invalidRules, va
             : rule.field === "from" || rule.field === "recipients" ? "mailRuleAddressHint" : "mailRuleTextHint")}
           error={invalidRules.has(rule) ? t("mailInvalidRuleValue") : undefined} onBlur={() => validateRule(rule)}
           onChangeText={(value) => edit(group, index, { ...rule, value })} editable={!disabled} maxLength={500} />;
-        const field = <MailSelect theme={theme} label={t("mailRuleField")} value={rule.field} disabled={disabled}
+        const field = <SelectField theme={theme} label={t("mailRuleField")} value={rule.field} disabled={disabled}
           choices={(Object.keys(fieldLabel) as MailRule["field"][]).map((field) => ({ value: field, label: t(fieldLabel[field]) }))}
           onChange={(field) => edit(group, index, { field, operator: mailOperators[field][0], value: "" })} />;
-        const operator = <MailSelect<MailRule["operator"]> theme={theme} label={t("mailRuleOperator")} value={rule.operator} disabled={disabled}
+        const operator = <SelectField<MailRule["operator"]> theme={theme} label={t("mailRuleOperator")} value={rule.operator} disabled={disabled}
           choices={mailOperators[rule.field].map((value) => ({ value, label: operatorText(t, rule.field, value) }))}
           onChange={(operator) => edit(group, index, { ...rule, operator })} />;
         const remove = <Button theme={theme} quiet iconOnly icon="X" label={t("mailRemoveRule")} disabled={disabled} onPress={() => edit(group, index)} />;
@@ -515,7 +501,7 @@ export function MailManagement(props: Props & { onClose?(): void; startConnectin
       {mailImpact(merging.source, bots, usage).map((line, index) => <Muted key={index} theme={theme}>{line}</Muted>)}
       {error && <Message theme={theme} text={error} />}
       <ActionBar>
-        <Button theme={theme} outline label={t("cancel")} disabled={busy} onPress={closeOperation} />
+        <Button theme={theme} quiet label={t("cancel")} disabled={busy} onPress={closeOperation} />
         <Button theme={theme} label={operationTitle} primary busy={busy} onPress={() => void apply({
           action: "merge", id: merging.source.id, revision: merging.source.revision ?? "",
           target: merging.target.id, targetRevision: merging.target.revision ?? "",
@@ -580,7 +566,7 @@ export function MailManagement(props: Props & { onClose?(): void; startConnectin
     const changeSending = () => connection.send ? void apply({ action: "revoke_send", id: mailboxId }) : authorize("send");
     const writeRequired = microsoft(connection.provider) && !connection.writable;
     const sendLabel = t(connection.send ? "mailRevokeSend" : "mailSendAuth");
-    const merge = !!connection.mergeCandidates?.length && <MailSelect theme={theme} label={t("mailMerge")}
+    const merge = !!connection.mergeCandidates?.length && <SelectField theme={theme} label={t("mailMerge")}
       value="" disabled={busy} placeholder={t("mailChoose")} choices={mail.connections
         .filter(({ id }) => connection.mergeCandidates?.includes(id))
         .map(({ id, alias, address: emailAddress }) => ({ value: id, label: (alias || emailAddress) + " · " + id.slice(0, 8) }))}
@@ -848,7 +834,7 @@ function MailExemptions({ theme, data, connection, bots, busy, apply, initiallyO
   return <Disclosure theme={theme} icon="Shield" title={t("mailReviewExemptions")} expanded={expanded} onToggle={() => setExpanded(!expanded)}>
     {draft ? <>
       {draft.existing ? <ModalText theme={theme} strong>{name(draft.botId)}</ModalText>
-        : <MailSelect theme={theme} label={t("mailGrantTarget")} value={draft.botId} disabled={busy} placeholder={t("mailChooseReviewBot")}
+        : <SelectField theme={theme} label={t("mailGrantTarget")} value={draft.botId} disabled={busy} placeholder={t("mailChooseReviewBot")}
           choices={available.map(({ id, name }) => ({ value: id, label: name }))}
           onChange={(botId) => setDraft({ ...draft, botId })} />}
       <View>
@@ -865,7 +851,7 @@ function MailExemptions({ theme, data, connection, bots, busy, apply, initiallyO
       </View>
       {draft.revision !== connection.revision && <Message theme={theme} text={t("mailChanged")} />}
       <ActionBar>
-        <Button theme={theme} outline label={t("cancel")} disabled={busy} onPress={() => setDraft(undefined)} />
+        <Button theme={theme} quiet label={t("cancel")} disabled={busy} onPress={() => setDraft(undefined)} />
         <Button theme={theme} primary label={t("save")} busy={busy}
           disabled={!draft.botId || draft.revision !== connection.revision || (!draft.existing && !available.some(({ id }) => id === draft.botId))}
           onPress={() => void apply({ action: "review_exemptions", id: connection.id, revision: draft.revision,

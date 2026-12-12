@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { createSerialQueue } from "./serial-queue.ts";
 
 export async function readJson<T>(file: string, missing: T): Promise<T> {
   try {
@@ -22,4 +23,18 @@ export async function writeJson(file: string, data: unknown, { indent, flush, si
   } finally {
     await rm(draft, { force: true }).catch(() => undefined);
   }
+}
+
+export function createJsonStore<State>(file: string, initial: () => State) {
+  const queue = createSerialQueue();
+  const read = () => readJson(file, initial());
+  function mutate<T>(update: (state: State) => T | undefined | Promise<T | undefined>) {
+    return queue(async () => {
+      const state = await read();
+      const result = await update(state);
+      if (result !== undefined) await writeJson(file, state, { flush: true });
+      return result;
+    });
+  }
+  return { read, mutate };
 }

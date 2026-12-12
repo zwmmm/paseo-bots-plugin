@@ -98,15 +98,16 @@ function SidebarAction({ theme, label, icon, onPress, visible = true }: {
   );
 }
 
-function RunningRing({ color }: { color: string }) {
+function RunningRing({ color, reduceMotion }: { color: string; reduceMotion: boolean }) {
   const [rotation] = useState(() => new Animated.Value(0));
   useEffect(() => {
+    if (reduceMotion) return;
     const spin = Animated.loop(Animated.timing(rotation, {
       toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: Platform.OS !== "web", isInteraction: false,
     }));
     spin.start();
     return () => spin.stop();
-  }, [rotation]);
+  }, [rotation, reduceMotion]);
   const circle = { position: "absolute" as const, width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 };
   return <>
     <View testID="paseo-bot-status-running-ring" style={{ ...circle, borderColor: color, opacity: 0.3 }} />
@@ -115,8 +116,23 @@ function RunningRing({ color }: { color: string }) {
   </>;
 }
 
-function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
+function usePortraitProgress(enabled: boolean, duration: number, loop: boolean) {
+  const progress = useMemo(() => enabled ? new Animated.Value(0) : undefined, [enabled]);
+  useEffect(() => {
+    if (!progress) return;
+    const step = Animated.timing(progress, {
+      toValue: 100, duration, easing: Easing.linear, useNativeDriver: Platform.OS !== "web", isInteraction: false,
+    });
+    const animation = loop ? Animated.loop(step) : step;
+    animation.start();
+    return () => animation.stop();
+  }, [progress, duration, loop]);
+  return progress;
+}
+
+function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview, hovered, reduceMotion }: {
   bot: Bot; hostId: string; theme: Theme; t: AssistantData["t"]; backdrop: string; pendingReview: boolean;
+  hovered: boolean; reduceMotion: boolean;
 }) {
   const agentId = bot.agentId ?? "";
   const state = useAgent({ kind: "agent", id: agentId, hostId, key: JSON.stringify([hostId, agentId]) }, (agent) => ({
@@ -133,8 +149,10 @@ function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
   const labels = { pending: "botPendingReview", permission: "botPermissionUnread",
     failed: "botFailed", running: "botRunning", finished: "botFinished" } as const;
   const size = badge === "pending" || badge === "running" ? 14 : 8;
+  const reading = usePortraitProgress(!reduceMotion && badge === "running", 3600, true);
+  const greeting = usePortraitProgress(!reduceMotion && hovered, 400, false);
   return <View>
-    <Portrait bot={bot} size={30} />
+    <Portrait bot={bot} size={30} reading={reading} greeting={greeting} />
     {badge && <View testID={"paseo-bot-status-" + badge} accessible
       accessibilityLabel={t(labels[badge])}
       accessibilityRole={badge === "running" ? "progressbar" : undefined}
@@ -143,7 +161,7 @@ function BotPortrait({ bot, hostId, theme, t, backdrop, pendingReview }: {
         alignItems: "center", justifyContent: "center",
         backgroundColor: backdrop,
       }}>
-      {badge === "running" && <RunningRing color={color.running} />}
+      {badge === "running" && <RunningRing color={color.running} reduceMotion={reduceMotion} />}
       {badge === "pending"
         ? <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: color.pending,
           alignItems: "center", justifyContent: "center", gap: 1 }}>
@@ -200,25 +218,36 @@ function AndroidBotPortraitPress({ children, onPress, onLongPress, onRelease, se
 }
 
 function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, onSettings, touchLayout, unavailable, leaving, accessibilityLabel,
-  onLongPress, onPressOut, dragging }: {
-  theme: Theme; label: string; active: boolean; icon(backdrop: string): ReactNode; onPress(): void;
+  onLongPress, onPressOut, dragging, reduceMotion }: {
+  theme: Theme; label: string; active: boolean; icon(backdrop: string, hovered: boolean): ReactNode; onPress(): void;
   settingsLabel: string; onSettings(): void; touchLayout: boolean; unavailable: boolean; leaving: boolean; accessibilityLabel?: string;
-  onLongPress?: (event: GestureResponderEvent) => void; onPressOut(): void; dragging: boolean;
+  onLongPress?: (event: GestureResponderEvent) => void; onPressOut(): void; dragging: boolean; reduceMotion: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const [portraitPressed, setPortraitPressed] = useState(false);
   const { fontFamily, fontSize, target } = useUiMetrics();
-  const backgroundColor = active || hovered || dragging ? theme.colors.surface1 : "transparent";
+  const [selection] = useState(() => new Animated.Value(active ? 1 : 0));
+  useLayoutEffect(() => {
+    const toValue = active ? 1 : 0;
+    if (reduceMotion) return selection.setValue(toValue);
+    const transition = Animated.timing(selection, { toValue, duration: 150, easing: Easing.out(Easing.quad),
+      useNativeDriver: Platform.OS !== "web", isInteraction: false });
+    transition.start();
+    return () => transition.stop();
+  }, [active, reduceMotion, selection]);
+  const highlighted = hovered || dragging;
   const disabled = unavailable || leaving;
-  const portrait = icon(backgroundColor === "transparent" ? theme.colors.surface0 : backgroundColor);
+  const portrait = icon(active || highlighted ? theme.colors.surface1 : theme.colors.surface0, hovered);
   const androidDrag = Platform.OS === "android" && onLongPress;
-  return <View onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
-    style={{ borderRadius: 8, backgroundColor, opacity: unavailable ? 0.45 : 1 }}>
+  return <View onPointerEnter={({ nativeEvent }) => setHovered(nativeEvent.pointerType !== "touch")} onPointerLeave={() => setHovered(false)}
+    style={{ borderRadius: 8, backgroundColor: highlighted ? theme.colors.surface1 : "transparent", opacity: unavailable ? 0.45 : 1 }}>
+    <Animated.View pointerEvents="none" aria-hidden style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+      opacity: selection, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface1 }} />
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} aria-selected={active}
       disabled={disabled} onPress={onPress} delayLongPress={BOT_DRAG_HOLD_MS}
       onLongPress={androidDrag ? undefined : onLongPress} onPressOut={onPressOut} style={({ pressed }) => ({
         minHeight: Math.max(target, 50), borderRadius: 8, borderWidth: 1,
-        borderColor: active ? theme.colors.border : "transparent", paddingHorizontal: 4, paddingVertical: 2,
+        borderColor: "transparent", paddingHorizontal: 4, paddingVertical: 2,
         alignItems: "center", justifyContent: "center",
         backgroundColor: pressed || portraitPressed ? theme.colors.surface2 : "transparent",
       })}>
@@ -422,9 +451,10 @@ export function AssistantSidebar({ theme, host, layout, openScreen, reviewScopes
             offset={drag.source === tile.key ? drag.offset : undefined}
             tileRef={(view) => { if (view) drag.tiles.set(tile.key, view); else drag.tiles.delete(tile.key); }}
             onExited={removeTile}>
-          <NavigationTile {...{ theme }} label={bot.name} leaving={tile.leaving} unavailable={unavailable}
+          <NavigationTile {...{ theme, reduceMotion }} label={bot.name} leaving={tile.leaving} unavailable={unavailable}
             accessibilityLabel={unavailable ? bot.name + " · " + t("offline") : undefined}
-            icon={(backdrop) => <BotPortrait {...{ bot, theme, t, backdrop }} hostId={bot.hostId ?? host.id}
+            icon={(backdrop, hovered) => <BotPortrait {...{ bot, theme, t, backdrop, hovered }} hostId={bot.hostId ?? host.id}
+              reduceMotion={reduceMotion || unavailable || tile.leaving}
               pendingReview={(bot.hostId ?? host.id) === host.id && pendingReviewBots.has(bot.id)} />}
             active={bot === activeBot}
             onPress={() => openBot(bot)}

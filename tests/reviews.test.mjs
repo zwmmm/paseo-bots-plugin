@@ -76,7 +76,7 @@ test("Skill previews match the saved file and discarding an edit leaves that fil
 test("confirming a Skill only depends on the file being approved", async (t) => {
   const { root, store, reviews } = await fixture(t);
   const workspace = store.workspace("primary");
-  await skillModule.createSkills(workspace, root).write({
+  await skillModule.createSkills(workspace, root).commitWrite({
     id: "unrelated", description: "Unrelated", body: "Notes.",
   }, "bot", true);
   await writeFile(join(workspace, "..", "skill-sources", "unrelated.json"), "invalid");

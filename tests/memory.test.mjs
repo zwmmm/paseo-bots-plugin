@@ -265,3 +265,40 @@ test("invalidates TTL cache when an entry expires, rejects update/merge without 
   assert.ok(prompt.length <= 1800);
   assert.ok(prompt.includes("Memory catalog (L0 index"), "L0 catalog must not be starved by pinned rules");
 });
+
+test("memory edits keep access history and identity, and merge combines labels without duplicates", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-mem-edits-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { createMemoryStore } = await import("../server/memory.ts");
+  const memory = createMemoryStore(root);
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const { entry: added } = await memory.upsert("primary", {
+    category: "facts", mode: "add", l2: "Initial plan", tags: ["first"], entities: ["Ally"],
+    expiresAt, pinned: true, importance: 1,
+  });
+  const { entry: read } = await memory.read("primary", { target: added.id });
+  const { entry: merged } = await memory.upsert("primary", {
+    category: "facts", id: added.id, revision: added.revision, mode: "merge", l2: "Next plan",
+    tags: [" first ", "second"], entities: ["Ally", "Bob"],
+  }, "bot");
+  assert.equal(merged.uri, added.uri);
+  assert.equal(merged.createdAt, added.createdAt);
+  assert.equal(merged.lastAccessedAt, read.lastAccessedAt);
+  assert.equal(merged.accessCount, 1);
+  assert.equal(merged.pinned, true);
+  assert.equal(merged.importance, 3);
+  assert.equal(merged.expiresAt, expiresAt);
+  assert.equal(merged.history.at(-1).previousL0, added.l0);
+  assert.deepEqual(merged.tags, ["first", "second"]);
+  assert.deepEqual(merged.entities, ["Ally", "Bob"]);
+  const { entry: edited } = await memory.upsert("primary", {
+    category: "rules", id: added.id, revision: merged.revision, mode: "update", l2: "Final plan",
+    tags: [], pinned: false, importance: 1,
+  });
+  assert.match(edited.uri, /^mem:\/\/rules\//);
+  assert.deepEqual(edited.tags, []);
+  assert.deepEqual(edited.entities, merged.entities);
+  assert.equal(edited.pinned, false);
+  assert.equal(edited.importance, 1);
+  assert.deepEqual(edited.history.map(({ action }) => action), ["add", "merge", "update"]);
+});

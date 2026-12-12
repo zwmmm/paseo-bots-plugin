@@ -4,7 +4,7 @@ import { Platform, View, useWindowDimensions } from "react-native";
 import { type PluginClientContext, type PluginButtonRegistration, type PluginTimelineItemProps, useTranslation } from "@getpaseo/plugin/client";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { reviewChanges, reviewRpc, type Profile, type ReviewDraft, type ReviewRow, type ReviewScope } from "../shared/bots";
-import { EventConnectionButton, EventNotice } from "./event-tasks";
+import { EventConnectionButton } from "./event-tasks";
 import { BotProfileFields } from "./bot-profile-fields";
 import type { ColorValidation } from "./color-picker";
 import { assistantErrorKey, useAssistantData } from "./data";
@@ -13,11 +13,12 @@ import { Card, CardHeader } from "./rnr/card";
 import { ReviewDialog } from "./review-dialog";
 import { DialogReviewContent, ReviewPanel, reviewLabels, reviewObjectName, usesReviewDialog } from "./review-panel";
 import { messages } from "./strings";
-import { ActionBar, Button, CardTitle, ModalLoading, Status, ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CardTitle, NoticeCard, ModalLoading, Status, ModalText, UiMetrics, useFloatingMessage, wrapRow, type Theme } from "./ui";
 import { focusFirstControl, observeChatViewport, reviewChangeControl, reviewFocus, reviewKeyboardNavigation } from "./web";
 
 type Resolve = "confirm" | "discard" | "retry";
 type RowProps = PluginTimelineItemProps<ReviewRow>;
+const reviewScrollMargin = Platform.OS === "web" ? { minWidth: 0, scrollMarginBottom: 72 } : undefined;
 const rowLabels = {
   pending: "reviewExpired", confirmed: "reviewConfirmed", queued: "reviewQueued", discarded: "reviewDiscarded", replaced: "reviewReplaced", expired: "reviewExpired",
 } as const;
@@ -170,26 +171,23 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
           const connect = (source === "webhook" || source === "github") && <QueryClientProvider client={cache}>
             <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
           </QueryClientProvider>;
-          return <EventNotice key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
+          return <NoticeCard key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
             <ModalText theme={theme} size="caption" muted>
-              {t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving")}
+              {t("eventStatusAtSave", { status: t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving") })}
             </ModalText>
-          </EventNotice>;
+          </NoticeCard>;
         }
-        if (item.mcp) {
-          const label = item.state === "confirmed" ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved") : rowLabels[item.state];
-          return <EventNotice key={item.id} theme={theme} testID="bot-mcp-receipt" icon={item.state === "confirmed" ? "CircleCheck" : "Info"} title={t(label)}>
-            <ModalText theme={theme} muted>{item.mcp.botName} · {item.name}
-              {item.mcp.pendingReopen ? " · " + t("mcpPending") : ""}</ModalText>
-          </EventNotice>;
-        }
+        const saved = item.created || item.state === "confirmed";
         const label = item.created ? "reviewCreated"
-          : item.hubAction && item.state === "confirmed" ? (item.hubAction === "bind" ? "hubBound" : "hubUnbound")
+          : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
+          : saved && item.hubAction ? (item.hubAction === "bind" ? "hubBound" : "hubUnbound")
           : rowLabels[item.state];
-        return <Card key={item.id} testID="paseo-bots-review-receipt" style={{ ...wrapRow, paddingVertical: 4 }} accessibilityLiveRegion="polite">
-          <ModalText theme={theme} size="caption" strong>{item.name}</ModalText>
-          <ModalText theme={theme} size="caption" muted>{t(label)}</ModalText>
-        </Card>;
+        return <NoticeCard key={item.id} theme={theme} testID={item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
+          icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)}>
+          <ModalText theme={theme} wrap muted={!!item.mcp}>
+            {[item.mcp?.botName, item.name, item.mcp?.pendingReopen && t("mcpPending")].filter(Boolean).join(" · ")}
+          </ModalText>
+        </NoticeCard>;
       })}
       {isAnchor && <Slot {...{ scope, theme, host, locked }} row={data} />}
     </UiMetrics>;
@@ -221,7 +219,7 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
       if (focus?.ownsFocus() && focused && focused === client.composers({ agentId })[0]) focus.reveal(true);
     }, [agentId, draftId, scope.conflictId]);
 
-    return <View ref={anchor} tabIndex={-1} testID="paseo-bots-review-anchor"
+    return <View ref={anchor} tabIndex={-1} testID="paseo-bots-review-anchor" style={reviewScrollMargin}
       onFocus={() => { lastFocus.current = reviewFocus(anchor.current); }}
       onBlur={() => { lastFocus.current = undefined; }}>
       <QueryClientProvider client={cache}>
@@ -401,10 +399,10 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       : dialogDraft?.kind === "skill.edit" || dialogDraft?.kind === "skill.manage" ? dialogDraft.owner : name);
     return <>
       <View ref={dialogNotice} testID="paseo-bots-review-trigger">
-        <EventNotice theme={theme} testID={mcp ? "bot-mcp-review" : "paseo-bots-change-review"} title={label} icon={mcp ? "Plug" : "ClipboardCheck"}
+        <NoticeCard theme={theme} testID={mcp ? "bot-mcp-review" : "paseo-bots-change-review"} title={label} icon={mcp ? "Plug" : "ClipboardCheck"}
           action={<Button theme={theme} label={t("reviewViewChanges")} outline onPress={() => setDialogOpen(true)} />}>
           <ModalText theme={theme} muted>{[mcp?.botName, name, t(state)].filter(Boolean).join(" · ")}</ModalText>
-        </EventNotice>
+        </NoticeCard>
       </View>
       <ReviewDialog open={dialogOpen} title={label}
         owner={[owner, host.label?.trim() || host.id].filter(Boolean).join(" · ")}
@@ -441,7 +439,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       reviewFocus(card.current)?.reveal();
     }
   }} style={{
-    maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0,
+    ...reviewScrollMargin, maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0,
   }}>
     <CardHeader testID="paseo-bots-review-header" style={{ gap: 4, paddingHorizontal: 16, paddingVertical: 12,
       borderBottomWidth: active ? 1 : 0, borderColor: theme.colors.border }} accessibilityLiveRegion="polite">
@@ -461,7 +459,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       onMemoryEnabledChange={(memoryEnabled) => {
         if (profile) setEdited((current) => ({ ...(current ?? profile), memoryEnabled }));
       }}
-      compact={width !== undefined && width < 440} onExpand={() => { showDetails.current = true; }}
+      cardWidth={width ?? 0} onExpand={() => { showDetails.current = true; }}
       loading={loading && !active} disabled={locked || loading || loadFailed || error === "reviewExpired"}
       changed={changed}
       error={errorText}

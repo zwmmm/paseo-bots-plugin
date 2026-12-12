@@ -1,21 +1,22 @@
 import { formatMcpCommand, type McpEntry, type McpReview } from "../shared/private-mcp";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { AccessibilityInfo, Platform, Pressable, ScrollView, Switch, View, type ViewStyle } from "react-native";
+import { AccessibilityInfo, Platform, ScrollView, Switch, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
-import { Icon, Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import type { HubBindingPreview, NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
 import { readableMuted } from "./colors";
-import { EventFieldGroup, EventFieldRow, EventReadField, eventLabel, eventSourceLabel } from "./event-tasks";
+import { eventLabel, eventSourceLabel } from "./event-tasks";
 import { isUnattendedMode } from "../shared/task-permissions";
 import { assistantErrorKey } from "./data";
 import { ReviewDiffCard, ReviewTextDiff } from "./review-text-diff";
 import { messages } from "./strings";
-import { ActionBar, Disclosure, Button, ErrorDescription, Message, ModalLoading, ModalText, Portrait, ReviewControlReveal, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { Disclosure, Button, ErrorDescription, FieldGroup, FieldRow, Message, ModalLoading, ModalText, Portrait, ReadField, ReviewControlReveal, Status, row, wrapRow, useFieldLayout, type Theme } from "./ui";
 import { describeInvalidControl, reviewFocus } from "./web";
 
 type ProfileNames = ReadonlyMap<string, string>;
 type TextFor = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
+const actionSlot = { flexGrow: 1, flexShrink: 0, maxWidth: "100%" } as const;
 const titles = {
   "bot.create": "reviewCreateBot", "bot.edit": "reviewEditBot",
   "skill.create": "reviewCreateSkill", "skill.edit": "reviewEditSkill",
@@ -93,11 +94,18 @@ export function DialogReviewContent({ draft, theme, t, profileNames }: { draft: 
   }
 }
 
+function useReviewFields(theme: Theme) {
+  const { narrow, onLayout } = useFieldLayout();
+  const field = (label: string, value?: string, column = !narrow) => <ReadField {...{ theme, label, column }}>
+    <ModalText theme={theme} wrap>{value ?? "—"}</ModalText>
+  </ReadField>;
+  return { narrow, onLayout, field };
+}
+
 function EventTaskReviewContent({ draft, theme, t, profileNames }: {
   draft: Extract<ReviewDraft, { kind: "event-task.change" }>; theme: Theme; t: TextFor; profileNames: ProfileNames;
 }) {
-  const [width, setWidth] = useState(0);
-  const narrow = width > 0 && width < 396;
+  const { narrow, onLayout, field } = useReviewFields(theme);
   const config = draft.after ?? draft.before;
   if (!config) return null;
   const { trigger, agent, prompt } = config;
@@ -117,31 +125,21 @@ function EventTaskReviewContent({ draft, theme, t, profileNames }: {
       <ModalText theme={theme} muted size="caption">{t("eventAutoRunHint")}</ModalText>
     </>;
   }
-  return <View style={{ gap: 16 }} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-    <EventFieldGroup {...{ theme, narrow }} testID="bot-event-review-trigger" title={t("eventTriggerGroup")}>
-      <EventFieldRow narrow={narrow}>
-        <EventReadField theme={theme} label={t("eventSource")} column={!narrow}>
-          <ModalText theme={theme}>{t(eventSourceLabel[trigger.source])}</ModalText>
-        </EventReadField>
-        <EventReadField theme={theme} label={t("eventType")} column={!narrow}>
-          <ModalText theme={theme}>{t(eventLabel[trigger.event])}</ModalText>
-        </EventReadField>
-      </EventFieldRow>
-      {trigger.source === "github" && <EventReadField theme={theme} label={t("eventRepository")}>
-        <ModalText theme={theme}>{trigger.repository}</ModalText>
-      </EventReadField>}
-    </EventFieldGroup>
-    <EventFieldGroup {...{ theme, narrow }} testID="bot-event-review-execution" title={t("eventExecutionGroup")}>
-      <EventFieldRow narrow={narrow}>
-        <EventReadField theme={theme} label={t("scheduleModel")} column={!narrow}>
-          <ModalText theme={theme}>{model}</ModalText>
-        </EventReadField>
-        <EventReadField theme={theme} label={t("reviewPermissionMode")} column={!narrow}>
-          <ModalText theme={theme}>{"modeId" in agent ? agent.modeId : undefined}</ModalText>
-        </EventReadField>
-      </EventFieldRow>
-      <EventReadField theme={theme} label={t("eventPrompt")}><Markdown>{prompt}</Markdown></EventReadField>
-    </EventFieldGroup>
+  return <View style={{ gap: 16 }} onLayout={onLayout}>
+    <FieldGroup {...{ theme, narrow }} testID="bot-event-review-trigger" title={t("eventTriggerGroup")}>
+      <FieldRow narrow={narrow}>
+        {field(t("eventSource"), t(eventSourceLabel[trigger.source]))}
+        {field(t("eventType"), t(eventLabel[trigger.event]))}
+      </FieldRow>
+      {trigger.source === "github" && field(t("eventRepository"), trigger.repository, false)}
+    </FieldGroup>
+    <FieldGroup {...{ theme, narrow }} testID="bot-event-review-execution" title={t("eventExecutionGroup")}>
+      <FieldRow narrow={narrow}>
+        {field(t("scheduleModel"), model)}
+        {field(t("reviewPermissionMode"), "modeId" in agent ? agent.modeId : undefined)}
+      </FieldRow>
+      <ReadField theme={theme} label={t("eventPrompt")}><Markdown>{prompt}</Markdown></ReadField>
+    </FieldGroup>
     <ModalText theme={theme} muted size="caption">{t(draft.action === "delete" || draft.action === "pause" ? "eventRemoveHint" : "eventAutoRunHint")}</ModalText>
   </View>;
 }
@@ -157,17 +155,21 @@ export function HubReviewDetails({ draft, theme, t, showPrompt }: {
   draft: HubBindingPreview; theme: Theme; t: TextFor; showPrompt: boolean;
 }) {
   const { trigger } = draft;
-  return <View style={{ gap: 12 }}>
+  const { narrow, onLayout, field } = useReviewFields(theme);
+  return <View style={{ gap: 12 }} onLayout={onLayout}>
     <ModalText theme={theme}>{t(draft.action === "bind" ? "hubNextEvent" : "hubUnbindEffect")}</ModalText>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-      <Field theme={theme} label={t("hubOrganization")}><ModalText theme={theme}>{trigger.organizationSlug ?? trigger.organizationId}</ModalText></Field>
-      <Field theme={theme} label={t("eventTasks")}><ModalText theme={theme}>{trigger.event}</ModalText></Field>
-      <Field theme={theme} label={t("scheduleAgent")}><ModalText theme={theme}>
-        {[trigger.provider, trigger.model ?? t("agentDefault")].filter(Boolean).join(" / ")}
-      </ModalText></Field>
-      <Field theme={theme} label={t("reviewPermissionMode")}><ModalText theme={theme}>{trigger.mode}</ModalText></Field>
-      <Field theme={theme} label={t("hubReturnChat")}><ModalText theme={theme}>{draft.botName}</ModalText></Field>
-    </View>
+    <FieldGroup {...{ theme, narrow }}>
+      <FieldRow narrow={narrow}>
+        {field(t("hubOrganization"), trigger.organizationSlug ?? trigger.organizationId)}
+        {field(t("eventTasks"), trigger.event)}
+      </FieldRow>
+      {field(t("hubExecutionHost"), trigger.target, false)}
+      {field(t("scheduleAgent"), [trigger.provider, trigger.model ?? t("agentDefault")].filter(Boolean).join(" / "), false)}
+      <FieldRow narrow={narrow}>
+        {field(t("reviewPermissionMode"), trigger.mode)}
+        {field(t("hubReturnChat"), draft.botName)}
+      </FieldRow>
+    </FieldGroup>
     {showPrompt && trigger.prompt && <Field theme={theme} label={t("taskPrompt")}><Markdown>{trigger.prompt}</Markdown></Field>}
   </View>;
 }
@@ -214,9 +216,9 @@ function McpReviewContent({ draft, theme, t }: { draft: McpReview; theme: Theme;
       : (action === "delete" ? [connectionKey] as const : ["mcpUrl", "mcpCommand", "mcpEnabled"] as const)
         .map((key) => {
           const connection = value(server, key);
-          return connection !== undefined && <EventReadField key={key} theme={theme} label={t(key)}>
+          return connection !== undefined && <ReadField key={key} theme={theme} label={t(key)}>
             <ModalText theme={theme}>{connection}</ModalText>
-          </EventReadField>;
+          </ReadField>;
         })}
   </View>;
 }
@@ -392,11 +394,11 @@ function CreationTask({ task, theme, t, created, selected, busy, onSelect, onRet
 }
 
 export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled, pending, onResolve, onRetry,
-  selectedTasks, retryingTask, onTaskSelection, onRetryTask, profileFields, compact, onExpand,
+  selectedTasks, retryingTask, onTaskSelection, onRetryTask, profileFields, cardWidth, onExpand,
   profileExpanded, onProfileToggle, taskIssue, memoryEnabled, onMemoryEnabledChange, profileNames }: {
   draft?: ReviewDraft; theme: Theme; t: TextFor; error: string; changed?: boolean; loading: boolean; disabled: boolean;
   pending: "confirm" | "discard" | "retry" | null;
-  selectedTasks: number[]; retryingTask?: number; profileFields?: ReactNode; compact: boolean;
+  selectedTasks: number[]; retryingTask?: number; profileFields?: ReactNode; cardWidth: number;
   onExpand(): void;
   profileExpanded: boolean; onProfileToggle(): void;
   taskIssue?: { index?: number; reason: ReturnType<typeof assistantErrorKey> };
@@ -457,7 +459,9 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const failures = tasks?.flatMap(({ state }, index) => state === "failed" ? [index] : []) ?? [];
   const retryIndex = failures.length === 1 ? failures[0] : undefined;
   const retryTask = retryIndex === undefined ? undefined : tasks?.[retryIndex];
-  const showBody = !!draft;
+  const [actionWidth, setActionWidth] = useState(0);
+  const compact = cardWidth < 440;
+  const nearCenter = compact || actionWidth + 16 + 28 > cardWidth / 2;
   const task = draft?.kind === "task.change" ? draft.after ?? draft.before : undefined;
   const timing = task && [task.everyMs === undefined ? task.cron :
     t("reviewInterval", { seconds: task.everyMs / 1000 }), task.timezone].filter(Boolean).join(" · ");
@@ -475,14 +479,14 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     if (!expanded) onExpand();
     setExpanded(!expanded);
   };
-  const discard = draft && <Button theme={theme} label={t(created ? "reviewFinishTaskReview" : "reviewDiscard")} outline
-    disabled={disabled} busy={pending === "discard"} onPress={() => onResolve("discard")} />;
-  const confirm = labels && !created && <Button theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
+  const confirm = labels && !created && <Button fullWidth theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
     disabled={disabled} busy={pending === "confirm"} onPress={() => onResolve("confirm")} />;
-  const retry = retryTask && retryIndex !== undefined && <Button theme={theme} outline
+  const retry = retryTask && retryIndex !== undefined && <Button fullWidth theme={theme} outline
     label={t("reviewRetryTask", { name: retryTask.name ?? t("reviewUnnamedSchedule") })}
     busy={retryingTask === retryIndex} disabled={disabled} onPress={() => onRetryTask(retryIndex)} />;
-  const reload = onRetry && <Button theme={theme} label={t("retry")} primary onPress={onRetry} />;
+  const action = !onRetry && (confirm || retry);
+  const discard = draft && <Button theme={theme} fullWidth={!!action} label={t(created ? "reviewFinishTaskReview" : "reviewDiscard")} outline
+    disabled={disabled} busy={pending === "discard"} onPress={() => onResolve("discard")} />;
   const fallbackTaskError = taskIssue && taskIssue.index === undefined
     ? `${t(taskIssue.reason)} ${t("reviewTaskConfigRecovery")}` : "";
   const taskDetails = tasks?.map((task, index) => <CreationTask key={index} {...{ task, theme, t, created }}
@@ -495,7 +499,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     onRetry={failures.length > 1 && task.state === "failed" ? () => onRetryTask(index) : undefined} />);
   return <>
     {loading && <View style={{ paddingHorizontal: 12 }}><ModalLoading theme={theme} label={t("loading")} /></View>}
-    {draft && showBody && <ScrollView ref={body} testID="paseo-bots-review-body" nestedScrollEnabled keyboardShouldPersistTaps="handled"
+    {draft && <ScrollView ref={body} testID="paseo-bots-review-body" nestedScrollEnabled keyboardShouldPersistTaps="handled"
       style={bodyStyle}
       contentContainerStyle={{ padding: 16, gap: creation ? 8 : 16 }}>
       {creation && <View ref={creationContent} collapsable={false} style={{ gap: 8 }}>
@@ -542,26 +546,21 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
       </>}
     </ScrollView>}
     {(draft || error || changed || onRetry) && <View testID="paseo-bots-review-footer" style={{
-      flexShrink: 0, paddingHorizontal: 16, paddingBottom: 16,
+      flexShrink: 0, paddingHorizontal: 16, paddingBottom: nearCenter ? 72 : 16,
     }}>
       {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
       {creation && (error || fallbackTaskError)
         ? <Message theme={theme} text={error || fallbackTaskError} /> : <Status theme={theme} text={error} />}
       {failures.length > 0 && <ModalText theme={theme} muted size="caption">{t("reviewFailedTaskCount", { count: failures.length })}</ModalText>}
       {permissionHint && <ModalText theme={theme} muted size="caption">{t(permissionHint)}</ModalText>}
-      {compact ? (
-        // The host’s jump-to-bottom button floats in the center of the chat.
-        <View style={{ flexDirection: "row", gap: 56, paddingTop: 8, alignItems: "flex-end" }}>
-          <View style={{ flex: 1, minWidth: 0, alignItems: "flex-start", gap: 6 }}>
-            {discard}
-          </View>
-          <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end", gap: 6 }}>
-            {confirm}
-            {retry}
-            {reload}
-          </View>
-        </View>
-      ) : <ActionBar>{discard}{confirm}{retry}{reload}</ActionBar>}
+      <View onLayout={({ nativeEvent }) => setActionWidth(nativeEvent.layout.width)}
+        style={{ ...wrapRow, flexWrap: "wrap-reverse", marginTop: 8, justifyContent: "flex-end",
+          alignSelf: compact ? "stretch" : "flex-end", maxWidth: "100%" }}>
+        {action ? <>
+          <View style={actionSlot}>{discard}</View>
+          <View style={actionSlot}>{action}</View>
+        </> : onRetry ? <Button theme={theme} label={t("retry")} primary onPress={onRetry} /> : discard}
+      </View>
     </View>}
   </>;
 }

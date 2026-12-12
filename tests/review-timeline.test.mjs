@@ -53,3 +53,23 @@ test("resolved reviews stay together at the visible queue anchor across reopenin
   assert.equal(items.get("short").data.anchorId, "revealed");
   assert.equal(items.get("long").data.anchorId, "revealed");
 });
+
+test("restore looks past unrelated timeline rows and replaces a stale review", async (t) => {
+  const { createReviewTimeline } = await import("../server/review-timeline.ts");
+  const root = await mkdtemp(join(tmpdir(), "bot-review-stale-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const reviews = createReviewTimeline(Promise.resolve(root));
+  const sent = [];
+  const chat = { id: "origin", timeline: {
+    async append(item) { sent.push(item); },
+    async refetch({ direction, cursor }) {
+      if (direction === "tail") return { entries: [{ item: { ...sent[0], kind: "other" } }], hasOlder: true, startCursor: "older" };
+      assert.equal(cursor, "older");
+      return { entries: [{ item: { ...sent[0], data: { ...sent[0].data, state: "pending" } } }, { item: sent[1] }] };
+    },
+  } };
+  await reviews.publish(chat, { id: "a", name: "A", state: "confirmed" });
+  await reviews.publish(chat, { id: "b", name: "B", state: "pending" });
+  await reviews.restore(chat);
+  assert.deepEqual(sent.slice(2), [sent[0]]);
+});

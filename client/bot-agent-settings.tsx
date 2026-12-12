@@ -3,7 +3,7 @@ import { Switch, View } from "react-native";
 import type { BotAgentConfig, ManualBotAgent } from "../shared/bots";
 import { agentChoices, modelChoices, modelThinking, providerLabel, useAgentModes, useAgentOptions, useAgentProviders } from "./agent-options";
 import type { AssistantData } from "./data";
-import { Button, Disclosure, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useUiMetrics, type Theme } from "./ui";
+import { Button, Disclosure, ErrorDescription, ModalLoading, ModalText, ReviewControlReveal, row, useFieldLayout, useUiMetrics, type Theme } from "./ui";
 import type { agentConfigErrorField } from "./review-content";
 import { AgentModelSelect, Select, type SelectProps } from "./rnr/select";
 
@@ -14,8 +14,13 @@ type SelectField<Value extends string = string> = {
 type ToggleField = { key: string; label: string; toggle: boolean; change(value: boolean): void };
 type ControlField = SelectField | ToggleField;
 
-export function agentConfigSummary(config: BotAgentConfig | null | undefined, hostDefault: string, modelLabel?: string, profileName?: string) {
-  return config && "profileId" in config ? profileName ?? config.profileId : config ? [providerLabel(config.provider), modelLabel ?? config.model, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ") : hostDefault;
+export function agentConfigSummary(config: BotAgentConfig | null | undefined, hostDefault: string, modelLabel?: string, profileName?: string, narrow = false) {
+  if (!config) return hostDefault;
+  if ("profileId" in config) return profileName ?? config.profileId;
+  const provider = providerLabel(config.provider);
+  const model = modelLabel ?? config.model;
+  const identity = narrow ? [model, provider] : [provider, model];
+  return [...identity, config.thinkingOptionId, config.modeId].filter(Boolean).join(" · ");
 }
 
 export function BotAgentSettings({ theme, data, id, hostId, config: selection, onChange, pending = data.pending, focusRequest, issue, title }: {
@@ -36,6 +41,7 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
   }, [focusRequest]);
   const { t } = data;
   const { target } = useUiMetrics();
+  const { narrow, onLayout } = useFieldLayout();
   const providers = useAgentProviders(data, expanded || Boolean(selection && "profileId" in selection), hostId, id);
   const profiles = providers.data?.profiles ?? [];
   const reference = selection && "profileId" in selection ? selection : undefined;
@@ -95,11 +101,12 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
     revealControl?.(control, !!canFocus);
     if (canFocus) focusedRequest.current = focusRequest;
   }, [expanded, focusRequest, canFocus, issue?.field, issue?.text, revealControl]);
-  return <Disclosure theme={theme} icon="SlidersHorizontal" title={title ?? t("botAdvanced")}
-    summary={profile?.name ?? agentConfigSummary(selection, t("hostDefault"),
-      modelChoices(models).find(({ value }) => value === config?.model)?.label)}
-    summaryError={unavailable} compactSummary expanded={expanded}
-    onToggle={() => { setExpanded(!expanded); setOpen(undefined); }}>
+  return <View onLayout={onLayout}>
+    <Disclosure narrow={narrow} theme={theme} icon="SlidersHorizontal" title={title ?? t("botAdvanced")}
+      summary={agentConfigSummary(selection, t("hostDefault"),
+        modelChoices(models).find(({ value }) => value === config?.model)?.label, profile?.name, narrow)}
+      summaryError={unavailable} compactSummary expanded={expanded}
+      onToggle={() => { setExpanded(!expanded); setOpen(undefined); }}>
       <AgentModelSelect theme={theme} labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
         profiles={profiles} profileId={reference?.profileId} pending={pending} unavailable={unavailable}
         onChange={(value) => {
@@ -107,22 +114,19 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
           onChange(value ?? lastManual.current);
           setOpen(undefined);
         }}>
-        <View style={{ gap: 10 }}>
-          {Array.from({ length: Math.ceil(fields.length / 2) }, (_, index) => <View key={index}
-            style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-            {fields.slice(index * 2, index * 2 + 2).map((field) => <View key={field.key} style={{ flex: 1, minWidth: 0, gap: 8 }}>
-              <ModalText theme={theme} strong size="caption">{field.label}</ModalText>
-              {"toggle" in field ? <View style={{ minHeight: target, justifyContent: "center", alignItems: "flex-start" }}>
-                <Switch value={field.toggle} disabled={pending} onValueChange={field.change} accessibilityLabel={field.label}
-                  trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }} />
-              </View> : <AgentSelect {...{ field, theme }} expanded={open === field.key}
-                controlRef={failedKey === field.key ? failedControl : undefined}
-                descriptionId={failedKey === field.key ? errorId : undefined}
-                error={failedKey === field.key ? issue?.text : undefined}
-                onToggle={() => setOpen(open === field.key ? undefined : field.key)} onClose={() => setOpen(undefined)} />}
-            </View>)}
-            {fields.length % 2 === 1 && index * 2 + 1 === fields.length && <View style={{ flex: 1 }} />}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 10, rowGap: 12 }}>
+          {fields.map((field) => <View key={field.key} style={{ flexBasis: narrow ? "100%" : "45%", flexGrow: 1, minWidth: 0, gap: 8 }}>
+            <ModalText theme={theme} strong size="caption">{field.label}</ModalText>
+            {"toggle" in field ? <View style={{ minHeight: target, justifyContent: "center", alignItems: "flex-start" }}>
+              <Switch value={field.toggle} disabled={pending} onValueChange={field.change} accessibilityLabel={field.label}
+                trackColor={{ false: theme.colors.surface2, true: theme.colors.accent }} />
+            </View> : <AgentSelect {...{ field, theme }} expanded={open === field.key}
+              controlRef={failedKey === field.key ? failedControl : undefined}
+              descriptionId={failedKey === field.key ? errorId : undefined}
+              error={failedKey === field.key ? issue?.text : undefined}
+              onToggle={() => setOpen(open === field.key ? undefined : field.key)} onClose={() => setOpen(undefined)} />}
           </View>)}
+          {!narrow && fields.length % 2 === 1 && <View style={{ flexBasis: "45%", flexGrow: 1 }} />}
         </View>
       </AgentModelSelect>
       {loading && <ModalLoading theme={theme} label={t("loading")} />}
@@ -136,7 +140,8 @@ export function BotAgentSettings({ theme, data, id, hostId, config: selection, o
       {hint && <ModalText theme={theme} muted size="caption">{hint}</ModalText>}
       <ModalText theme={theme} muted size="caption">{t("botScheduleDefaults")}</ModalText>
       {issue && <ErrorDescription id={errorId} text={issue.text} />}
-  </Disclosure>;
+    </Disclosure>
+  </View>;
 }
 
 export function AgentSelect<Value extends string>({ field, ...props }:
