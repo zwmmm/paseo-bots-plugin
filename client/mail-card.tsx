@@ -1,5 +1,5 @@
 import { ConnectionNotice } from "./connect";
-import { AgentModelSelect } from "./rnr/select";
+import { SelectField } from "./rnr/select";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { Modal } from "@getpaseo/plugin/client/ui";
@@ -8,11 +8,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import type { mailCard, mailDraftChange, MailDelivery, MailConnection, MailDraft, MailTrigger, MailChange, mailResponse, mailboxReview, mailboxManagementReview } from "../shared/mail";
 import { useAssistantData, type AssistantData } from "./data";
-import { agentChoices, providerLabel, useEventAgentChoice, useEventAgentOptions, type AgentChoice } from "./agent-options";
-import { EventNotice, EventTaskEditor, useEventTasks } from "./event-tasks";
-import { filterDescription, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, MailRow, MailSelect,
+import { useEventAgentChoice, useEventAgentOptions } from "./agent-options";
+import { EventAgentFields, EventTaskEditor, useEventTasks } from "./event-tasks";
+import { filterDescription, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, MailRow,
   MailConnectForm, NewMailboxForm, mailImpact, mailDeliveryLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
-import { ActionBar, Button, Disclosure, Field, FormCard, Muted, Message, ModalDismiss, ModalLoading, ModalText, UiMetrics, useUiMetrics, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, Disclosure, Field, FormCard, Muted, NoticeCard, Message, ModalDismiss, ModalLoading, ModalText, UiMetrics, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 type CardProps = PluginTimelineItemProps<z.infer<typeof mailCard>>;
 
@@ -38,10 +38,10 @@ function ConnectCard({ theme, host, card }: Pick<CardProps, "theme" | "host"> & 
     cache.setQueryData(resultKey, connection);
     setResult(connection);
   }
-  if (result === null) return <EventNotice theme={theme} testID="mail-connect-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
-  if (result) return <EventNotice theme={theme} testID="mail-connect-complete" icon="MailCheck" title={t("mailConnected")}>
+  if (result === null) return <NoticeCard theme={theme} testID="mail-connect-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
+  if (result) return <NoticeCard theme={theme} testID="mail-connect-complete" icon="MailCheck" title={t("mailConnected")}>
     <MailRow theme={theme} label={t(result.send ? "mailSendingEnabled" : "mailSendingDisabled")}>{mailboxLabel(result)}</MailRow>
-  </EventNotice>;
+  </NoticeCard>;
   if (!connecting) return <ConnectionNotice theme={theme} testID="mail-connect-needed" title={t("mailConnect")} icon="mail"
     actions={<Button theme={theme} primary label={t("mailConnect")} onPress={() => setConnecting(true)} />}>
     <ModalText theme={theme} wrap>{t("connectMailNeeded")}</ModalText>
@@ -92,9 +92,9 @@ function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "
     }
   }
   if (draft.isPending) return <ModalLoading theme={theme} label={t("loading")} />;
-  if (draft.isError && !draft.data) return <EventNotice theme={theme} testID="mail-card-error" icon="CircleAlert" title={t("failed")} action={
+  if (draft.isError && !draft.data) return <NoticeCard theme={theme} testID="mail-card-error" icon="CircleAlert" title={t("failed")} action={
     <Button theme={theme} label={t("retry")} onPress={() => void draft.refetch()} />
-  }><ModalText theme={theme}>{data.label(draft.error)}</ModalText></EventNotice>;
+  }><ModalText theme={theme}>{data.label(draft.error)}</ModalText></NoticeCard>;
   const operation = draft.data?.operation;
   if (operation) return <OperationCard {...{ theme, data, pending, executing, error, resolve, operation }} />;
   const management = draft.data?.management;
@@ -104,7 +104,7 @@ function CardContent({ theme, host, agentId, card }: Pick<CardProps, "theme" | "
   const saved = draft.data?.draft;
   if (saved?.activationPublished) return null;
   if (saved?.taskId) return <ActiveCard {...{ theme, id, hostId }} taskId={saved.taskId} line={saved.activeLabel ?? ""} />;
-  if (saved?.cancelled) return <EventNotice theme={theme} testID="mail-event-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
+  if (saved?.cancelled) return <NoticeCard theme={theme} testID="mail-event-cancelled" icon="CircleX" title={t("mailDraftCancelled")} />;
   if (saved) return <EventDraftCard {...{ theme, data, id, hostId, pending, error, resolve }} draft={saved} />;
   const delivery = draft.data?.delivery;
   if (!delivery) return null;
@@ -181,7 +181,7 @@ function SendReview({ theme, data, delivery, senders, exemptSenderIds, pending, 
       onCancel={() => void resolve({ action: "cancel" })}
       confirm={() => void resolve(selecting ? { action: "select_sender", connectionId, revision: delivery.revision, sendIfExempt }
         : { action: "confirm_send", revision: delivery.revision })} />}>
-    {selecting && !!senders.length && <MailSelect theme={theme} label={t("mailSendAccount")} value={connectionId} disabled={pending}
+    {selecting && !!senders.length && <SelectField theme={theme} label={t("mailSendAccount")} value={connectionId} disabled={pending}
       placeholder={t("mailChoose")} choices={senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       onChange={setChosenSenderId} />}
   </MailReviewCard>;
@@ -201,6 +201,7 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
   const [summaryWidth, setSummaryWidth] = useState(0);
   const { fontSize } = useUiMetrics();
   const [runExpanded, setRunExpanded] = useState(false);
+  const [open, setOpen] = useState<string>();
   const [attempted, setAttempted] = useState(false);
   const runtime = useEventAgentOptions(data, hostId, id, choice);
   const [changeMailbox, setChangeMailbox] = useState(false);
@@ -254,8 +255,9 @@ function EventDraftCard({ theme, data, id, hostId, draft, pending, error, resolv
         <AutomaticMailPreview {...{ data, theme, mail, trigger }} showFilterError={filterEditor.invalidRules.size > 0} />
       </Disclosure>
       <Disclosure theme={theme} icon="SlidersHorizontal" narrow={stackSummary} title={t("mailRunSettings")}
-        summary={runtime.summary} summaryError={runtime.summaryError} expanded={runExpanded} onToggle={() => setRunExpanded(!runExpanded)}>
-        <AgentFields {...{ theme, data, choice, setChoice, pending, runtime, attempted, chooseModel }} />
+        summary={runtime.summary} summaryError={runtime.summaryError} expanded={runExpanded} onToggle={() => { setRunExpanded(!runExpanded); setOpen(undefined); }}>
+        <EventAgentFields {...{ theme, data, choice, setChoice, pending, runtime, attempted, chooseModel, open, setOpen }}
+          narrow={summaryWidth < Math.max(396, fontSize * 28)} />
       </Disclosure>
     </View>}
     {error && <Message theme={theme} text={error} />}
@@ -274,43 +276,6 @@ function AutomaticMailPreview({ theme, data, mail, trigger, showFilterError }: {
   return <MailPreview {...{ theme, data, trigger, result, showFilterError }} automatic />;
 }
 
-function AgentFields({ theme, data, choice, setChoice, pending, runtime, attempted, chooseModel }: Pick<Context, "theme" | "data"> & {
-  choice: AgentChoice; setChoice(choice: AgentChoice): void; pending: boolean;
-  runtime: ReturnType<typeof useEventAgentOptions>; attempted: boolean;
-  chooseModel: ReturnType<typeof useEventAgentChoice>["chooseModel"];
-}) {
-  const { t } = data;
-  const { providers, options, provider, models, modes, thinking, model, modeId, thinkingOptionId } = runtime;
-  const manual = "profileId" in choice ? {} : choice;
-  return <AgentModelSelect theme={theme}
-    labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
-    profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
-    unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
-    retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}
-    onChange={chooseModel}>
-    <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
-      <MailSelect inline theme={theme} label={t("botProvider")} error={attempted ? runtime.providerError : undefined} value={provider} disabled={pending}
-        placeholder={t("eventProviderRequired")} displayValue={provider ? providerLabel(provider) : undefined}
-        choices={runtime.catalog.map((value) => ({ value, label: providerLabel(value) }))}
-        onChange={(provider) => setChoice({ provider })} />
-      <MailSelect inline theme={theme} label={t("scheduleModel")} error={attempted ? runtime.modelError : undefined} value={model} disabled={pending || !provider}
-        placeholder={t("eventSelectModel")} choices={models}
-        onChange={(model) => setChoice({ ...manual, model, thinkingOptionId: undefined })} />
-    </View>
-    <View style={{ ...wrapRow, alignItems: "stretch", gap: 10 }}>
-      {(modes.length > 0 || modeId) && <MailSelect inline theme={theme} label={t("schedulePermissions")} value={modeId ?? ""} disabled={pending}
-        choices={[{ value: "", label: t("agentModeDefault") }, ...agentChoices(modes)]}
-        onChange={(modeId) => setChoice({ ...manual, modeId: modeId || undefined })} />}
-      {(thinking.length > 0 || runtime.thinkingOptionId) && <MailSelect inline theme={theme}
-        error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={thinkingOptionId ?? ""} disabled={pending}
-        choices={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]} onChange={(thinkingOptionId) => setChoice({ ...manual, thinkingOptionId })} />}
-    </View>
-    {(providers.isLoading || options.isLoading) && <ModalLoading theme={theme} label={t("loading")} />}
-    {options.isError && <Button theme={theme} label={t("retry")}
-      onPress={() => { if (provider) void options.refetch(); }} />}
-  </AgentModelSelect>;
-}
-
 function ActiveCard({ theme, id, hostId, taskId, line }: Omit<Context, "data"> & { taskId: string; line: string }) {
   const data = useAssistantData();
   const { t } = data;
@@ -320,7 +285,7 @@ function ActiveCard({ theme, id, hostId, taskId, line }: Omit<Context, "data"> &
   const dismiss = useRef<(() => void) | null>(null);
   const task = tasks.data?.find(({ id }) => id === taskId);
   return <>
-    <EventNotice theme={theme} testID="mail-event-active" title={t("mailActive")} icon="CircleCheck" tone={theme.colors.statusSuccess}
+    <NoticeCard theme={theme} testID="mail-event-active" title={t("mailActive")} icon="CircleCheck" tone={theme.colors.statusSuccess}
       subtitle={line} action={<Button theme={theme} label={t("mailViewTask")} onPress={() => setOpen(true)} />} />
     {open && <Modal open title={t("eventViewTask")} onOpenChange={(value) => {
       if (!value) { if (dismiss.current) dismiss.current(); else setOpen(false); }
@@ -373,7 +338,7 @@ function ManagementCard({ theme, data, id, hostId, management, pending, executin
     actions={!usesConnectionForm && <ReviewActions {...{ theme, t, pending, executing }} onCancel={cancel} confirm={confirm}
       label={t(action === "remove" ? "remove" : "save")} danger={action === "remove"}
       disabled={!connection || action === "reconnect" || action === "grant"} />}>
-    {action !== "connect" && !request.connectionId && <MailSelect theme={theme} label={t("mailSource")} value={account} disabled={pending}
+    {action !== "connect" && !request.connectionId && <SelectField theme={theme} label={t("mailSource")} value={account} disabled={pending}
       placeholder={t("mailChoose")} choices={connections.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       onChange={setAccount} />}
     {action === "rename" && connection && <Field theme={theme} label={t("mailAlias")} value={alias ?? connection.alias ?? ""}
@@ -390,7 +355,7 @@ function OperationCard({ theme, data, operation, pending, executing, error, reso
 }) {
   const { t } = data;
   const { action, status, count, alias, address, folder, message, processed, skipped, failed, errorCode } = operation;
-  if (action === "markRead" && count === 0) return <EventNotice theme={theme} testID="mail-operation-empty"
+  if (action === "markRead" && count === 0) return <NoticeCard theme={theme} testID="mail-operation-empty"
     icon="MailCheck" title={t("mailNoUnread")} />;
   const trash = action === "trash";
   const processing = status === "processing";

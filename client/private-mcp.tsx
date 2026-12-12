@@ -7,8 +7,7 @@ import { formatMcpCommand, type McpAccessInput, type McpServer, type McpSettings
 import { AgentSelect } from "./bot-agent-settings";
 import { assistantErrorKey, useAssistantData, type AssistantData } from "./data";
 import type { privateMcpAuth } from "./private-mcp-timeline";
-import { Card } from "./rnr/card";
-import { ActionBar, Button, CardTitle, ConfirmDelete, Field, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, row, useUiMetrics, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, NoticeCard, ConfirmDelete, Field, FieldGroup, FieldRow, ModalLoading, ModalState, ModalText, Muted, Status, UiMetrics, fieldPadding, row, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 const transports = { http: "mcpHttp", stdio: "mcpStdio" } as const;
 const statusKeys = { pending: "mcpPending", applied: "mcpApplied", failed: "mcpReopenFailed", unsupported: "mcpUnsupported" } as const;
@@ -30,10 +29,9 @@ export function PrivateMcpAuthNotice({ theme, layout, host, agentId, item: { dat
   const names = data?.mcpNoticeNames;
   const title = names?.length === serverIds.length ? t("mcpAuthFailedNamed", { names: names.join(", ") }) : t("mcpAuthFailed");
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-    <Card style={{ padding: 12, gap: 6, borderRadius: 8, borderWidth: 1, backgroundColor: theme.colors.surface1, borderColor: theme.colors.border }}>
-      <CardTitle theme={theme} icon="TriangleAlert" tone={theme.colors.statusWarning}>{title}</CardTitle>
+    <NoticeCard testID="bot-mcp-auth" theme={theme} icon="TriangleAlert" tone={theme.colors.statusWarning} title={title}>
       <Muted theme={theme}>{t("mcpAuthRepair")}</Muted>
-    </Card>
+    </NoticeCard>
   </UiMetrics>;
 }
 
@@ -138,14 +136,14 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
   if (!query.data) {
     if (!query.isError) return <ModalLoading theme={theme} label={t("loading")} />;
     return <ModalState theme={theme} text={data.label(query.error)} icon="CircleAlert" error>
-      <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />
+      <Button theme={theme} primary label={t("retry")} onPress={() => void query.refetch()} />
     </ModalState>;
   }
   if (entry && deleting) return <ConfirmDelete theme={theme} data={{ t, error: error ? t(error) : "", pending: busy }}
     title={t("mcpDeleteTitle")} description={entry.name} onCancel={() => { setDeleting(false); setError(undefined); }}
     onDelete={() => void change({ action: "delete", id: entry.id, version: entry.version })} />;
   if (entry !== undefined) {
-    const narrow = !httpLabelWidth ||
+    const narrow = formWidth < 396 || !httpLabelWidth ||
       formWidth < 2 * (groupPadding + Math.ceil(httpLabelWidth) + selectChromeWidth) + columnGap;
     const transportLabel = t("mcpTransport");
     const choices = (["http", "stdio"] as const).map((value) => ({ value, label: t(transports[value]) }));
@@ -155,7 +153,8 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
     const selectMenu = (key: string | number) => ({ expanded: menu === key,
       onToggle: () => setMenu((current) => current === key ? undefined : key), onClose: () => setMenu(undefined) });
     const sourceChoices = (Object.keys(sources) as (keyof typeof sources)[]).map((value) => ({ value, label: t(sources[value]) }));
-    const rowField = { flex: 1, minWidth: 0 };
+    const rowField = narrow ? undefined : { flex: 1, minWidth: 0 };
+    const rowStyle = narrow ? { gap: 12 } : { flexDirection: "row", alignItems: "flex-end", gap: columnGap } as const;
     const headerMode = form.type === "http";
     const rows = headerMode ? headers : env;
     const removeRow = (row: Row) => <Button theme={theme} label={t("remove")} accessibleLabel={`${t("remove")} ${row.name || t(headerMode ? "mcpHeaderName" : "mcpEnvName")}`}
@@ -172,7 +171,7 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
       setEnv((items) => items.map((row) => row.id === id ? { ...row, ...value } : row));
       setError(undefined);
     }
-    return <View style={{ gap: 16 }}>
+    return <View style={{ gap: 16 }} onLayout={({ nativeEvent }) => setFormWidth(nativeEvent.layout.width)}>
       <View style={row}>
         <View style={{ flex: 1, minWidth: 0 }}><ModalText theme={theme} strong size="title">{t(entry ? "mcpEdit" : "mcpAdd")}</ModalText></View>
         {entry && <Switch value={entry.enabled} disabled={busy} accessibilityLabel={t("mcpToggleServer", { name: entry.name })}
@@ -180,15 +179,14 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
           thumbColor={entry.enabled ? theme.colors.accentForeground : theme.colors.foregroundMuted}
           onValueChange={(enabled) => void change({ action: "edit", id: entry.id, version: entry.version, patch: { enabled } }, true)} />}
       </View>
-      <View onLayout={({ nativeEvent }) => setFormWidth(nativeEvent.layout.width)}
-        style={{ gap: 12, padding: narrow ? 12 : groupPadding, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
+      <FieldGroup {...{ theme, narrow }}>
         <View aria-hidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
           style={{ position: "absolute", left: 0, right: 0, flexDirection: "row", opacity: 0 }}>
           <View style={{ flexShrink: 0 }} onLayout={({ nativeEvent }) => setHttpLabelWidth(nativeEvent.layout.width)}>
             <ModalText theme={theme} numberOfLines={1}>{t("mcpHttp")}</ModalText>
           </View>
         </View>
-        <View style={{ flexDirection: narrow ? "column" : "row", gap: narrow ? 12 : columnGap }}>
+        <FieldRow narrow={narrow}>
           <View style={narrow ? undefined : { flex: 1, minWidth: 0 }}><Field theme={theme} label={t("name")}
             value={form.name} placeholder={t("mcpNamePlaceholder")} onChangeText={(name) => patch({ name })}
             maxLength={80} editable={!busy} autoFocus /></View>
@@ -199,15 +197,15 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
               disabled: busy, change: (type) => patch({ type }) }}
               {...selectMenu("transport")} />
           </View>
-        </View>
+        </FieldRow>
         {form.type === "http" ? <Field theme={theme} label={t("mcpUrl")} value={form.url}
           placeholder="https://example.com/mcp" onChangeText={(url) => patch({ url })} keyboardType="url"
           editable={!busy} code error={fieldError("mcpUrlHint")} /> : <Field theme={theme} label={t("mcpCommand")}
           value={form.commandLine} placeholder="python3 -u server.py" onChangeText={(commandLine) => patch({ commandLine })}
           editable={!busy} code error={fieldError(connectionField)} />}
         {error !== connectionField && <Muted theme={theme}>{t(connectionField)}</Muted>}
-      </View>
-      <View style={{ gap: 12, padding: narrow ? 12 : groupPadding, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
+      </FieldGroup>
+      <FieldGroup {...{ theme, narrow }}>
         <View style={{ ...wrapRow, justifyContent: "space-between" }}>
           <ModalText theme={theme} strong>{t(headerMode ? "mcpHeaders" : "mcpEnv")}</ModalText>
           <Button theme={theme} label={t(headerMode ? "mcpAddHeader" : "mcpAddEnv")} icon="Plus" quiet disabled={busy || rows.length >= 32}
@@ -219,36 +217,37 @@ export function McpSettings({ theme, data, id, hostId, hasChat }: {
             }} />
         </View>
         {rows.some(({ saved }) => saved) && <Muted theme={theme}>{t("mcpKeepSaved")}</Muted>}
-        {rows.length > 0 && <View style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
+        {!narrow && rows.length > 0 && <View style={rowStyle}>
           <View style={rowField}><ModalText theme={theme} strong size="caption">{t(headerMode ? "mcpHeaderName" : "mcpEnvName")}</ModalText></View>
           {!headerMode && <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpValueSource")}</ModalText></View>}
           <View style={rowField}><ModalText theme={theme} strong size="caption">{t("mcpRowValue")}</ModalText></View>
           <View style={{ width: target }} />
         </View>}
-        {headerMode ? headers.map((row) => <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
-          <View style={rowField}><Field theme={theme} label={t("mcpHeaderName")} hideLabel value={row.name} code editable={!busy}
+        {headerMode ? headers.map((row) => <View key={row.id} style={rowStyle}>
+          <View style={rowField}><Field theme={theme} label={t("mcpHeaderName")} hideLabel={!narrow} value={row.name} code editable={!busy}
             placeholder="Authorization" onChangeText={(name) => updateHeader(row.id, { name })} maxLength={128} /></View>
-          <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} hideLabel value={row.value} code secure editable={!busy}
+          <View style={rowField}><Field theme={theme} label={t("mcpRowValue")} hideLabel={!narrow} value={row.value} code secure editable={!busy}
             placeholder={row.saved ? t("mcpSaved") : "Bearer …"} onChangeText={(value) => updateHeader(row.id, { value })} maxLength={8192} /></View>
-          {removeRow(row)}
-        </View>) : env.map((row) => <View key={row.id} style={{ flexDirection: "row", alignItems: "flex-end", gap: columnGap }}>
-          <View style={rowField}><Field theme={theme} label={t("mcpEnvName")} hideLabel value={row.name} code editable={!busy}
+          <View style={{ alignSelf: "flex-end" }}>{removeRow(row)}</View>
+        </View>) : env.map((row) => <View key={row.id} style={rowStyle}>
+          <View style={rowField}><Field theme={theme} label={t("mcpEnvName")} hideLabel={!narrow} value={row.name} code editable={!busy}
             placeholder="MCP_MODE" onChangeText={(name) => updateEnv(row.id, { name })} maxLength={128} /></View>
-          <View style={rowField}>
+          <View style={[rowField, { gap: 8 }]}>
+            {narrow && <ModalText theme={theme} strong size="caption">{t("mcpValueSource")}</ModalText>}
             <AgentSelect theme={theme} minPopupWidth={240} field={{ key: String(row.id), label: t("mcpValueSource"), value: row.source, choices: sourceChoices, disabled: busy,
               change: (source) => { if (source !== row.source) updateEnv(row.id, { source, value: "", saved: false }); } }} {...selectMenu(row.id)} />
           </View>
-          <View style={rowField}><Field theme={theme} label={t(row.source === "host" ? "mcpHostVariable" : "mcpRowValue")} hideLabel value={row.value}
+          <View style={rowField}><Field theme={theme} label={t(row.source === "host" ? "mcpHostVariable" : "mcpRowValue")} hideLabel={!narrow} value={row.value}
             placeholder={row.source === "host" ? "MCP_API_KEY" : row.saved ? t("mcpSaved") : undefined}
             code secure={row.source === "secret"} editable={!busy} onChangeText={(value) => updateEnv(row.id, { value })}
             maxLength={row.source === "host" ? 128 : 8192} /></View>
-          {removeRow(row)}
+          <View style={{ alignSelf: "flex-end" }}>{removeRow(row)}</View>
         </View>)}
-      </View>
+      </FieldGroup>
       {error && error !== connectionField && <Status theme={theme} text={t(error)} />}
-      <ActionBar leading={entry && <Button theme={theme} label={t("remove")} danger quiet disabled={busy}
+      <ActionBar leading={entry && <Button theme={theme} label={t("remove")} danger iconOnly icon="Trash2" disabled={busy}
         onPress={() => { setError(undefined); setDeleting(true); }} />}>
-        <Button theme={theme} label={t("cancel")} outline disabled={busy} onPress={() => { clearForm(); setError(undefined); }} />
+        <Button theme={theme} label={t("cancel")} quiet disabled={busy} onPress={() => { clearForm(); setError(undefined); }} />
         <Button theme={theme} label={t("save")} primary busy={busy} onPress={save} />
       </ActionBar>
     </View>;

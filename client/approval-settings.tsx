@@ -1,43 +1,62 @@
-import { useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { settingsRpc } from "@getpaseo/plugin";
+import { useRpc, useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { approvalSettings } from "../shared/approval-settings";
 import { globalContextLimit, globalContextSettings } from "../shared/global-context";
 import type { z } from "zod";
 import { messages } from "./strings";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useAssistantData } from "./data";
 import { ConnectSettings } from "./connect";
-import { Field, ModalText, Muted, wrapRow, useUiMetrics, ModalLoading } from "./ui";
+import { Field, ModalText, Muted, row, wrapRow, SettingsTabs, ModalLoading } from "./ui";
 
 type GeneralValues = z.output<typeof approvalSettings.schema>;
 
+const readApprovals = settingsRpc(approvalSettings.id).read;
 const approvalToggles = [
   { key: "approveSkillChanges" },
   { key: "approveTaskChanges", hint: "approveTaskChangesHint" },
   { key: "approveMcpChanges", hint: "approveMcpChangesHint" },
-  { key: "autoExtractMemories", hint: "autoExtractHint" },
 ] as const;
 
 function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
   const { t } = useTranslation(messages);
   const settings = useSettings(approvalSettings);
   const previousContext = useSettings(globalContextSettings);
+  const read = useRpc(readApprovals);
   const [draft, setDraft] = useState<{ changes: Partial<GeneralValues>; saveAt: number }>();
   const [contextText, setContextText] = useState<string>();
+  const [savedContext, setSavedContext] = useState<string>();
   const flush = useRef<(() => void) | undefined>(undefined);
-  const saving = useRef(false);
+  const [pending, setPending] = useState<{ values: GeneralValues; done: Promise<boolean> }>();
+  const [reloading, setReloading] = useState(false);
 
   useEffect(() => {
     flush.current = undefined;
-    if (!draft || settings.status !== "ready" || settings.saving || settings.saveError) return;
+    if (!draft || settings.status !== "ready" || reloading || settings.saveError) return;
     const changes = { ...draft.changes };
     if (changes.globalContext !== undefined) changes.globalContext = changes.globalContext.trim();
     const keys = Object.keys(changes) as (keyof GeneralValues)[];
+    if (pending) {
+      const queued = keys.filter((key) => changes[key] !== pending.values[key]);
+      if (queued.length) flush.current = () => {
+        void pending.done.then(async (ok) => {
+          if (!ok) return;
+          const latest = await read({});
+          if (latest.status !== "ready") return;
+          const values = approvalSettings.schema.parse(latest.values);
+          const unchanged = queued.filter((key) => values[key] === pending.values[key]);
+          if (!unchanged.length) return;
+          const patch = Object.fromEntries(unchanged.map((key) => [key, changes[key]]));
+          await settings.save({ ...values, ...patch }, latest.revision);
+        }).catch(() => {});
+      };
+      return;
+    }
     const commit = () => {
       clearTimeout(timer);
       flush.current = undefined;
-      if (saving.current) return;
       const clearSaved = () => setDraft((current) => {
         if (!current) return;
         const remaining = { ...current.changes };
@@ -50,16 +69,20 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
         clearSaved();
         return;
       }
-      saving.current = true;
-      void settings.save({ ...settings.values, ...changes }, settings.revision).then((ok) => {
-        saving.current = false;
-        if (ok) clearSaved();
+      const values = { ...settings.values, ...changes };
+      const done = settings.save(values, settings.revision);
+      setPending({ values, done });
+      void done.then((ok) => {
+        setPending(undefined);
+        if (!ok) return;
+        if (changes.globalContext !== undefined) setSavedContext(changes.globalContext);
+        clearSaved();
       });
     };
     const timer = setTimeout(commit, Math.max(0, draft.saveAt - Date.now()));
     flush.current = commit;
     return () => clearTimeout(timer);
-  }, [draft, settings]);
+  }, [draft, settings, reloading, read, pending]);
 
   useEffect(() => () => flush.current?.(), []);
 
@@ -79,11 +102,31 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
   const values = { ...settings.values, ...draft?.changes };
   const context = contextText ?? values.globalContext ?? (previousContext.status === "ready" ? previousContext.values.instructions : "");
 
+  const editing = draft?.changes.globalContext !== undefined;
+  const saved = !editing && savedContext === context.trim() && savedContext === settings.values.globalContext;
+  const savingContext = editing && settings.saving && pending?.values.globalContext === context.trim();
+
   return <View style={{ gap: 16 }}>
     {settings.saveError && <SettingsAction label={t("generalSettingsSaveFailed")} actionLabel={t("retry")}
-      onPress={() => { void settings.reload().then(() => setDraft((current) => current && { ...current, saveAt: Date.now() })); }} />}
+      onPress={() => {
+        setReloading(true);
+        void settings.reload().finally(() => {
+          setDraft((current) => current && { ...current, saveAt: Date.now() });
+          setReloading(false);
+        });
+      }} />}
     <View style={{ padding: layout.compact ? 12 : 16, borderRadius: 8, gap: 8, backgroundColor: theme.colors.surface2 }}>
-      <Field theme={theme} label={t("globalContext")} placeholder={t("globalContextExample")} value={context}
+      <View style={wrapRow}>
+        <ModalText theme={theme} strong>{t("globalContext")}</ModalText>
+        <View accessibilityLiveRegion="polite" style={{ ...row, gap: 4 }}>
+          {savingContext && <Muted theme={theme}>{t("savingBot")}</Muted>}
+          {saved && <>
+            <Icon name="Check" size={14} color={theme.colors.statusSuccess} />
+            <Muted theme={theme}>{t("reviewConfirmed")}</Muted>
+          </>}
+        </View>
+      </View>
+      <Field theme={theme} hideLabel label={t("globalContext")} placeholder={t("globalContextExample")} value={context}
         maxLength={globalContextLimit} multiline onChangeText={(globalContext) => {
           setContextText(globalContext);
           edit({ globalContext }, 500);
@@ -91,14 +134,25 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
           setContextText(undefined);
           setDraft((current) => current && { ...current, saveAt: Date.now() });
         }} />
-      <Muted theme={theme}>{t("globalContextHint")}</Muted>
+      <View style={{ ...wrapRow, alignItems: "flex-start" }}>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180 }}>
+          <Muted theme={theme}>{t("globalContextHint")}</Muted>
+        </View>
+        <View style={{ marginStart: "auto" }}><Muted theme={theme}>{context.length} / {globalContextLimit}</Muted></View>
+      </View>
     </View>
     <SettingsSection title={t("approvals")}>
+      <Muted theme={theme}>{t("approvalScope")}</Muted>
       <SettingsCard>
         {approvalToggles.map(({ key, ...option }) => <SettingsSwitch key={key} label={t(key)}
           hint={"hint" in option ? t(option.hint) : undefined} value={values[key]}
           onValueChange={(value) => edit({ [key]: value })} />)}
-        <SettingsRow label={t("approvalScope")} />
+      </SettingsCard>
+    </SettingsSection>
+    <SettingsSection title={t("memory")}>
+      <SettingsCard>
+        <SettingsSwitch label={t("autoExtractMemories")} hint={t("autoExtractHint")} value={values.autoExtractMemories}
+          onValueChange={(autoExtractMemories) => edit({ autoExtractMemories })} />
       </SettingsCard>
     </SettingsSection>
   </View>;
@@ -108,17 +162,11 @@ export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: 
   const { theme, host, mailInitially } = props;
   const data = useAssistantData();
   const { t } = data;
-  const { target } = useUiMetrics();
   const [mail, setMail] = useState(!!mailInitially);
   useEffect(() => { if (mailInitially) setMail(true); }, [mailInitially]);
   return <View style={{ gap: 16 }}>
-    <View accessibilityRole="tablist" accessibilityLabel={t("pluginSettings")} style={wrapRow}>
-      {[false, true].map((value) => <Pressable key={String(value)} accessibilityRole="tab"
-        accessibilityState={{ selected: mail === value }} onPress={() => setMail(value)}
-        style={{ minHeight: target, justifyContent: "center", padding: 8, borderRadius: 8, backgroundColor: mail === value ? theme.colors.surface2 : "transparent" }}>
-        <ModalText theme={theme} strong={mail === value}>{t(value ? "connectApps" : "pluginBasics")}</ModalText>
-      </Pressable>)}
-    </View>
+    <SettingsTabs theme={theme} accessibilityLabel={t("pluginSettings")} tabs={["pluginBasics", "connectApps"] as const}
+      selected={mail ? "connectApps" : "pluginBasics"} label={t} onSelect={(value) => setMail(value === "connectApps")} />
     <View role="tabpanel" style={mail ? { display: "none" } : undefined}>
       <GeneralSettings key={host.id} {...props} />
     </View>

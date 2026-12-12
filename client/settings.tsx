@@ -1,5 +1,6 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { MailSelect, MailSettingsLink, mailboxLabel, useMail } from "./mail-settings";
+import { SelectField } from "./rnr/select";
+import { MailSettingsLink, mailboxLabel, useMail } from "./mail-settings";
 import { useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation, type PluginHostSummary } from "@getpaseo/plugin/client";
@@ -11,7 +12,7 @@ import { McpSettings } from "./private-mcp";
 import { suspendedMailEvent } from "./event-tasks";
 import { Collection } from "./collection";
 import { messages } from "./strings";
-import { ActionBar, Button, ConfirmDelete, ModalLoading, ModalState, ModalText, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { ActionBar, Button, ConfirmDelete, ModalLoading, ModalState, ModalText, SettingsTabs, Status, wrapRow, useUiMetrics, type Theme } from "./ui";
 import { defaultBotColor, type Bot, type Profile } from "../shared/bots";
 
 const tabs = ["role", "memory", "skills", "mcp", "tasks"] as const;
@@ -29,32 +30,22 @@ export function AssistantSettings({ theme, id, live, onClose, onSuspend, hostId,
 } & HostOptions) {
   const { locale } = useTranslation(messages);
   const data = useAssistantData(live);
-  const { target } = useUiMetrics();
   const [tab, setTab] = useState<typeof tabs[number]>(suspendedMailEvent(hostId ?? "", id) ? "tasks" : "role");
   const { t } = data;
   const details = useQuery({ queryKey: ["assistants", id, "details", hostId], enabled: Boolean(id),
     queryFn: () => data.call({ op: "get", id: id!, hostId }), retry: false });
   if (id && !details.data?.bot) {
     if (!details.isError) return <ModalLoading theme={theme} label={t("loading")} />;
-    return <ModalState theme={theme} text={data.label(details.error)} icon="CircleAlert" error>
-      <Button theme={theme} label={t("retry")} onPress={() => void details.refetch()} />
+    const target = hostOptions.hosts.find((host) => host.serverId === (hostId ?? hostOptions.currentHostId));
+    const offline = target && target.status !== "online";
+    return <ModalState theme={theme} text={offline ? t("hostUnavailable") : data.label(details.error)} icon="CircleAlert" error>
+      <Button theme={theme} primary label={t("retry")} onPress={() => void details.refetch()} />
     </ModalState>;
   }
 
-  return <View style={{ gap: tab === "role" ? 12 : 24 }}>
-    {id && <View accessibilityRole="tablist" style={{ flexDirection: "row", gap: 4,
-      borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
-      {tabs.map((value) => <Pressable key={value} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}
-        onPress={() => { data.setError(""); setTab(value); }}
-        style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
-          minHeight: target, minWidth: 0, flex: 1, alignItems: "center", justifyContent: "center",
-          paddingHorizontal: 4, paddingVertical: 4, borderBottomWidth: 2,
-          borderBottomColor: tab === value ? theme.colors.foreground : "transparent",
-          backgroundColor: hovered || pressed ? theme.colors.surface1 : "transparent",
-        })}>
-        <ModalText theme={theme} muted={tab !== value} strong={tab === value}>{t(value)}</ModalText>
-      </Pressable>)}
-    </View>}
+  return <View style={{ gap: 16 }}>
+    {id && <SettingsTabs {...{ theme, tabs }} selected={tab} label={t}
+      onSelect={(value) => { data.setError(""); setTab(value); }} />}
     {tab === "role" ? <ProfileEditor key={id ?? "new"} {...{ theme, data, onClose, hostId }} {...hostOptions} bot={details.data?.bot} />
       : id && (tab === "mcp" ? <McpSettings key={`${hostId ?? "local"}:${id}`} {...{ theme, id, data, hostId }} hasChat={Boolean(details.data?.bot?.agentId)} />
       : <Collection key={tab} {...{ theme, id, data, locale, tab, details, hostId, onSuspend }} />)}
@@ -128,9 +119,8 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
     {unregistered && <ModalText theme={theme} muted size="caption">{t("hostRegistrationHint")}</ModalText>}
     {!selectedHostAvailable && <ModalText theme={theme} muted size="caption">{t("hostUnavailable")}</ModalText>}
   </>;
-  return <View style={{ gap: 12 }}>
+  return <View style={{ gap: 16 }}>
     <BotProfileFields {...{ theme, data, hostField, nameFocusRequest, colorValidation }} id={bot?.id} hostId={selectedHostId}
-      swatchSurface={theme.colors.surface0}
       roleExtra={bot && <DefaultMailboxField {...{ theme, data, hostId }} id={bot.id} value={profile.defaultMailboxId ?? ""}
         onChange={(value) => setProfile((current) => ({ ...current, defaultMailboxId: value || null }))} />}
       nameError={nameFocusRequest > 0 && !profile.name.trim() ? t("nameRequired") : undefined}
@@ -139,7 +129,7 @@ function ProfileEditor({ theme, data, bot, hostId, hosts, currentHostId, current
     <Status {...{ theme }} text={error} />
     <ActionBar leading={bot && <Button {...{ theme }} label={t("removeBot")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={() => setConfirmDelete(true)} />}>
-      <Button {...{ theme }} outline label={t("cancel")} onPress={onClose} disabled={pending} />
+      <Button {...{ theme }} quiet label={t("cancel")} onPress={onClose} disabled={pending} />
       <Button {...{ theme }} primary label={t(pending ? "savingBot" : bot ? "save" : "create")} onPress={() => void save()}
         busy={pending} disabled={!bot && !selectedHostAvailable} />
     </ActionBar>
@@ -168,7 +158,7 @@ function DefaultMailboxField({ theme, data, id, hostId, value, onChange }: {
   const error = query.isError ? [t("mailDefaultListFailed"), data.label(query.error)].join(" ")
     : unavailable ? t(issue?.id === value ? defaultIssueText[issue.reason] : "mailDefaultUnavailable") : undefined;
   return <View style={{ gap: 4 }}>
-    <MailSelect theme={theme} label={t("mailDefault")} value={value} onChange={onChange} placeholder={t("mailDefaultUnset")}
+    <SelectField theme={theme} label={t("mailDefault")} value={value} onChange={onChange} placeholder={t("mailDefaultUnset")}
       disabled={pending || !query.isSuccess} error={error}
       choices={senders.map((mailbox) => ({ value: mailbox.id, label: mailboxLabel(mailbox) }))}
       displayValue={unavailable || value && !query.isSuccess

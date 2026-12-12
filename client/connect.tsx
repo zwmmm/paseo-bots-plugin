@@ -10,7 +10,7 @@ import { obsidianKey, type ObsidianConnectionIssue } from "../shared/obsidian";
 import { useAssistantData } from "./data";
 import { MailManagement, useMail } from "./mail-settings";
 import { messages } from "./strings";
-import { ActionBar, Button, ConnectionStatus, Field, ModalLoading, ModalText, SettingsCard, SettingsCardGrid, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, ConfirmDelete, ConnectionStatus, Field, FieldGroup, ReadField, ModalLoading, ModalText, SettingsCard, SettingsCardGrid, Status, UiMetrics, useUiMetrics, row, wrapRow, type Theme } from "./ui";
 
 type Input = z.input<typeof connectRpc.input>;
 type Card = z.output<typeof connectCard>;
@@ -220,6 +220,7 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   const [mailView, setMailView] = useState<"accounts" | "new" | null>(mailInitially ? "accounts" : null);
   const [activeApp, setActiveApp] = useState<ConnectApp>();
   const [obsidianEditing, setObsidianEditing] = useState(false);
+  const [disconnecting, setDisconnecting] = useState<ConnectState>();
   const { inset } = useUiMetrics();
   const count = mail.connections.filter(({ status }) => status === "ready").length;
   const state = activeApp && query.data?.[activeApp];
@@ -228,6 +229,7 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
   const preparing = state?.kind === "starting" || (state?.kind === "connect" && ui.busy && ui.action?.action === "begin");
   function closeApp() {
     setActiveApp(undefined);
+    setDisconnecting(undefined);
     setObsidianEditing(false);
   }
   function openApp(app: ConnectApp, current: ConnectState) {
@@ -272,18 +274,22 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
       icon={<ConnectIcon icon={connectApps[activeApp].icon} size={28} />}
       onOpenChange={(open) => { if (!open) closeApp(); }}>
       <Modal.Content contentContainerStyle={{ paddingHorizontal: inset, paddingVertical: 16, gap: 8 }}>
-        {obsidianEditing ? <ObsidianKeyForm theme={theme} ui={ui} close={closeApp} /> : <>
-          {state.kind === "connected" && <View style={{ padding: 12, gap: 8, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
-            <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-              <ModalText theme={theme} muted>{t(activeApp === "apple-apps" ? "host" : activeApp === "feishu-docs" ? "connectFeishuIdentity" : "connectAccount")}</ModalText>
+        {disconnecting === state ? <ConfirmDelete theme={theme}
+          data={{ t, error: ui.failed ? t("connectUnavailable") : "", pending: ui.busy }}
+          title={t("connectDisconnectTitle", { app: appName(activeApp, t) })} description={t("connectDisconnectImpact")}
+          confirmLabel={t("connectDisconnect")} onCancel={() => setDisconnecting(undefined)}
+          onDelete={() => ui.act({ action: "disconnect", app: activeApp }, { onSuccess: closeApp })} />
+          : obsidianEditing ? <ObsidianKeyForm theme={theme} ui={ui} close={closeApp} /> : <>
+          {state.kind === "connected" && <FieldGroup theme={theme}>
+            <ReadField theme={theme} labelWidth={84}
+              label={t(activeApp === "apple-apps" ? "host" : activeApp === "feishu-docs" ? "connectFeishuIdentity" : "connectAccount")}>
               <ModalText theme={theme} strong wrap>{state.account ||
                 t(state.identity === "bot" ? "connectFeishuAppIdentity" : state.identity === "user" ? "connectFeishuUserIdentity" : "connectAccountUnavailable")}</ModalText>
-            </View>
-            <View style={{ ...wrapRow, justifyContent: "space-between" }}>
-              <ModalText theme={theme} muted>{t("connectScopeLabel")}</ModalText>
+            </ReadField>
+            <ReadField theme={theme} labelWidth={84} label={t("connectScopeLabel")}>
               <ModalText theme={theme} strong wrap>{t("connectScope")}</ModalText>
-            </View>
-          </View>}
+            </ReadField>
+          </FieldGroup>}
           {preparing && <>
             {activeApp === "notion" && <ModalText theme={theme} muted wrap>{t("connectPreparingAuthorization")}</ModalText>}
             <ModalLoading theme={theme} label={t("loading")} />
@@ -293,12 +299,12 @@ export function ConnectSettings({ theme, hostId, mailInitially }: { theme: Theme
           {panel.secondary && <ModalText theme={theme} muted size="caption" wrap>{panel.secondary}</ModalText>}
           {connected && activeApp === "apple-apps" && <ModalText theme={theme} muted wrap>{t("connectApplePermissionHint")}</ModalText>}
           {ui.failed && <Status theme={theme} text={t("connectUnavailable")} />}
-          <ActionBar leading={(connected || state.saved) && <Button theme={theme} outline compact label={t("connectDisconnect")} disabled={ui.busy}
-            onPress={() => ui.act({ action: "disconnect", app: activeApp }, { onSuccess: closeApp })} />}>
-            {connected && activeApp === "obsidian" && <Button theme={theme} outline compact label={t("connectObsidianChangeKey")}
+          <ActionBar leading={(connected || state.saved) && <Button theme={theme} danger quiet label={t("connectDisconnect")}
+            disabled={ui.busy} onPress={() => setDisconnecting(state)} />}>
+            {connected && activeApp === "obsidian" && <Button theme={theme} primary disabled={ui.busy} label={t("connectObsidianChangeKey")}
               onPress={() => setObsidianEditing(true)} />}
             {panel.controls}
-            <Button theme={theme} outline compact label={t("reviewClose")} onPress={closeApp} />
+            {!connected && <Button theme={theme} outline compact label={t("reviewClose")} onPress={closeApp} />}
           </ActionBar>
         </>}
       </Modal.Content>

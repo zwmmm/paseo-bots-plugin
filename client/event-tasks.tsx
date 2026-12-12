@@ -1,17 +1,15 @@
-import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Card } from "./rnr/card";
+import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { copyText, Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { Platform, Pressable, View, useWindowDimensions } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import type { MailTrigger } from "../shared/mail";
-import { filterDescription, filterSummary, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, MailSelect, mailStatusLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
+import { filterDescription, filterSummary, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, mailStatusLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
 import type { BotAgentConfig } from "../shared/bots";
 import { eventTaskConfig, eventTrigger, type EventTask, type EventTaskConfig, type EventTaskMutation } from "../shared/event-tasks";
 import { agentChoices, providerLabel, useAgentProviders, useEventAgentChoice, useEventAgentOptions, type AgentChoice } from "./agent-options";
-import { readableMuted } from "./colors";
-import { AgentModelSelect, Select as SharedSelect } from "./rnr/select";
+import { AgentModelSelect, SelectField, Select as SharedSelect } from "./rnr/select";
 import { useAssistantData, type AssistantData } from "./data";
-import { ActionBar, Button, CardTitle, CollectionRow, Disclosure, FormCard, TextAction, ConfirmDelete, ErrorDescription, Field, Message, ModalDismiss, ModalLoading, ModalState, ModalText, Muted, useUiMetrics, wrapRow, type Theme } from "./ui";
+import { ActionBar, Button, CollectionRow, Disclosure, FormCard, TextAction, ConfirmDelete, ErrorDescription, Field, FieldGroup, FieldRow, ReadField, Message, ModalDismiss, ModalLoading, ModalState, ModalText, Muted, useFieldLayout, useUiMetrics, wrapRow, type Theme } from "./ui";
 
 type Trigger = EventTaskConfig["trigger"];
 type Props = { id: string; hostId?: string; theme: Theme; data: AssistantData };
@@ -56,7 +54,7 @@ export function EventTaskList(props: Props & { onEdit(task?: EventTask): void; o
     </View>
     {tasks.isPending ? <ModalLoading theme={theme} label={t("loading")} />
       : tasks.isError ? <ModalState theme={theme} icon="CircleAlert" text={data.label(tasks.error)} error>
-        <Button theme={theme} label={t("retry")} onPress={() => void tasks.refetch()} />
+        <Button theme={theme} primary label={t("retry")} onPress={() => void tasks.refetch()} />
       </ModalState>
       : !tasks.data.length ? <ModalState theme={theme} text={t("eventEmpty")} icon="Zap">{create}</ModalState>
       : <View>{tasks.data.map((task, index) => {
@@ -83,57 +81,6 @@ export function EventTaskList(props: Props & { onEdit(task?: EventTask): void; o
   </View>;
 }
 
-export function EventNotice({ theme, testID, title, icon = "Zap", tone, action, subtitle, children }: {
-  theme: Theme; testID: string; title: string; icon?: string; tone?: string; action?: ReactNode; subtitle?: string; children?: ReactNode;
-}) {
-  const { fontSize } = useUiMetrics();
-  const subtitleHeight = Math.ceil(fontSize * 1.5);
-  return <Card testID={testID} accessibilityLiveRegion="polite" style={{
-    gap: 8, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: 16,
-  }}>
-    <View style={{ ...wrapRow, columnGap: 12, rowGap: 8 }}>
-      <View testID={testID + "-title"} style={{
-        flexDirection: "column", flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: "100%",
-        ...(subtitle && { paddingBottom: subtitleHeight + 4, position: "relative" }),
-      }}>
-        <CardTitle {...{ theme, icon, tone }}>{title}</CardTitle>
-        {subtitle && <View style={{ position: "absolute", start: 0, end: 0, bottom: 0 }}>
-          <ModalText theme={theme} muted numberOfLines={1}>{subtitle}</ModalText>
-        </View>}
-      </View>
-      {action && <View testID={testID + "-action"} style={{ flexShrink: 0, maxWidth: "100%", marginStart: "auto" }}>{action}</View>}
-    </View>
-    {children && <View testID={testID + "-body"} style={{ gap: 4 }}>{children}</View>}
-  </Card>;
-}
-
-export function EventFieldRow({ narrow, children }: { narrow: boolean; children: ReactNode }) {
-  return <View style={{ flexDirection: narrow ? "column" : "row", columnGap: 10, rowGap: 12 }}>{children}</View>;
-}
-
-export function EventFieldGroup({ theme, narrow, title, testID, children }: {
-  theme: Theme; narrow: boolean; title: string; testID: string; children: ReactNode;
-}) {
-  return <Card testID={testID} style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: narrow ? 12 : 16, gap: 12 }}>
-    <ModalText theme={theme} strong>{title}</ModalText>
-    {children}
-  </Card>;
-}
-
-export function EventReadField({ theme, label, children, column }: {
-  theme: Theme; label: string; children: ReactNode; column?: boolean;
-}) {
-  const { foregroundMuted, foreground, surface2 } = theme.colors;
-  return <View style={{
-    flexDirection: "row", alignItems: "baseline", ...(column && { flex: 1 }), gap: 8, minWidth: 0, maxWidth: "100%",
-  }}>
-    <View style={{ flexShrink: 0 }}>
-      <ModalText theme={theme} color={readableMuted(foregroundMuted, foreground, surface2)}>{label}</ModalText>
-    </View>
-    <View style={{ flexShrink: 1, minWidth: 0 }}>{children}</View>
-  </View>;
-}
-
 function Select<Value extends string>({ theme, fieldKey, label, value, options, onChange, disabled, open, setOpen, narrow, error, placeholder, displayValue }: {
   theme: Theme; fieldKey: string; label: string; value: Value; options: readonly { value: Value; label: string }[];
   onChange(value: Value): void; disabled?: boolean; open?: string; setOpen(value: string | undefined): void; narrow: boolean; error?: string; placeholder?: string; displayValue?: string;
@@ -146,6 +93,47 @@ function Select<Value extends string>({ theme, fieldKey, label, value, options, 
       onClose={() => setOpen(undefined)} />
     {error && <ErrorDescription id={errorId} text={error} />}
   </View>;
+}
+
+export function EventAgentFields({ data, pending, choice, setChoice, chooseModel, runtime, attempted, ...layout }:
+  ReturnType<typeof useEventAgentChoice> & {
+    data: AssistantData; pending: boolean; runtime: ReturnType<typeof useEventAgentOptions>; attempted: boolean;
+    theme: Theme; narrow: boolean; open?: string; setOpen(value?: string): void;
+  }) {
+  const { theme, narrow } = layout;
+  const { t, setError } = data;
+  const { providers, options, provider, model, modeId, models, modes, thinking, thinkingOptionId } = runtime;
+  const manual = "profileId" in choice ? {} : choice;
+  const providerOptions = runtime.catalog.map((value) => ({ value, label: providerLabel(value) }));
+  const modeOptions = [{ value: "", label: t("agentModeDefault") }, ...agentChoices(modes)];
+  return <AgentModelSelect theme={theme}
+    labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
+    profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
+    unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
+    retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}
+    onChange={(value) => { setError(""); layout.setOpen(undefined); chooseModel(value); }}>
+    <FieldRow narrow={narrow}>
+      <Select {...layout} fieldKey="provider" error={attempted ? runtime.providerError : undefined} label={t("botProvider")} value={provider} options={providerOptions} placeholder={t("eventProviderRequired")}
+        displayValue={provider ? providerLabel(provider) : undefined} disabled={pending || !runtime.catalog.length}
+        onChange={(provider) => { setError(""); setChoice({ provider }); }} />
+      <Select {...layout} fieldKey="model" error={attempted ? runtime.modelError : undefined} label={t("scheduleModel")} value={model} options={models} placeholder={t("eventSelectModel")} disabled={pending || !models.length}
+        onChange={(model) => setChoice({ ...manual, model, thinkingOptionId: undefined })} />
+    </FieldRow>
+    <FieldRow narrow={narrow}>
+      {(modes.length > 0 || modeId) && <Select {...layout} fieldKey="permission" label={t("schedulePermissions")}
+        value={modeId ?? ""} options={modeOptions} disabled={pending}
+        onChange={(modeId) => setChoice({ ...manual, modeId: modeId || undefined })} />}
+      {(thinking.length > 0 || thinkingOptionId) ? <Select {...layout} fieldKey="thinking" error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={thinkingOptionId ?? ""} disabled={pending}
+        options={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]}
+        onChange={(thinkingOptionId) => setChoice({ ...manual, thinkingOptionId })} />
+        : !narrow && <View style={{ flex: 1 }} />}
+    </FieldRow>
+    {providers.isLoading || options.isLoading ? <ModalLoading theme={theme} label={t("loading")} />
+      : options.isError && <View style={{ ...wrapRow, gap: 8 }}>
+        <Muted theme={theme}>{t("scheduleAgentUnavailable")}</Muted>
+        <Button theme={theme} primary label={t("retry")} onPress={() => { if (provider) void options.refetch(); }} />
+      </View>}
+  </AgentModelSelect>;
 }
 
 type SuspendedEvent = {
@@ -176,7 +164,8 @@ export function EventTaskEditor(props: Props & {
   task?: EventTask; defaults?: BotAgentConfig | null; onSuspend?(): void; onClose(): void; onConnect(taskId: string): void;
 }) {
   const { theme, data, id, hostId, task, defaults, onClose, onConnect } = props;
-  const { t, pending, error, setError } = data;
+  const { t, pending, pendingInput, error, setError } = data;
+  const action = pendingInput?.op === "tasks" ? pendingInput.change.action : undefined;
   const [restored] = useState(() => suspendedMailEvent(hostId ?? "", id));
   const trigger = task?.trigger;
   const [source, setSource] = useState<Trigger["source"]>(restored ? "email" : trigger?.source ?? "webhook");
@@ -206,17 +195,11 @@ export function EventTaskEditor(props: Props & {
   const [runExpanded, setRunExpanded] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const [width, setWidth] = useState(0);
+  const { narrow, onLayout } = useFieldLayout();
   const [open, setOpen] = useState<string>();
   const repositoryHint = useId();
-  const viewport = useWindowDimensions();
-  const narrow = width ? width < 396 : viewport.width < 440;
   const layout = { theme, open, setOpen, narrow };
   const runtime = useEventAgentOptions(data, hostId, id, choice, true);
-  const { providers, options, provider, model, modeId, models, modes, thinking, thinkingOptionId } = runtime;
-  const manual = "profileId" in choice ? {} : choice;
-  const providerOptions = runtime.catalog.map((value) => ({ value, label: providerLabel(value) }));
-  const modeOptions = [{ value: "", label: t("agentModeDefault") }, ...agentChoices(modes)];
   const validTrigger = eventTrigger.safeParse(source === "email" ? emailDraft : { source, event, repository });
   const saved = task && { id: task.id, revision: task.revision };
 
@@ -229,8 +212,8 @@ export function EventTaskEditor(props: Props & {
     const result = await data.change({ op: "tasks", id, hostId, change });
     if (!result) {
       if ("task" in change || change.action === "resume_event_task") {
-        void providers.refetch();
-        if (!runtime.reference && provider) void options.refetch();
+        void runtime.providers.refetch();
+        if (!runtime.reference && runtime.provider) void runtime.options.refetch();
         setAttempted(true);
         setRunExpanded(true);
       }
@@ -256,46 +239,19 @@ export function EventTaskEditor(props: Props & {
     void apply(saved ? { action: "update_event_task", ...saved, task: parsed.data } : { action: "create_event_task", task: parsed.data });
   }
 
-  const agentFields = <AgentModelSelect theme={theme}
-      labels={{ field: t("agentModelConfig"), manual: t("agentManualModel") }}
-      profiles={runtime.profiles} profileId={runtime.reference?.profileId} pending={pending}
-      unavailable={runtime.reference ? runtime.summaryError : runtime.profilesFailed ? t("botOptionsUnavailable") : undefined}
-      retry={runtime.profilesFailed ? { label: t("retry"), run: () => void providers.refetch() } : undefined}
-      onChange={(value) => { setError(""); setOpen(undefined); chooseModel(value); }}>
-      <EventFieldRow narrow={narrow}>
-        <Select {...layout} fieldKey="provider" error={attempted ? runtime.providerError : undefined} label={t("botProvider")} value={provider} options={providerOptions} placeholder={t("eventProviderRequired")}
-          displayValue={provider ? providerLabel(provider) : undefined} disabled={pending || !runtime.catalog.length}
-          onChange={(provider) => { setError(""); setChoice({ provider }); }} />
-        <Select {...layout} fieldKey="model" error={attempted ? runtime.modelError : undefined} label={t("scheduleModel")} value={model} options={models} placeholder={t("eventSelectModel")} disabled={pending || !models.length}
-          onChange={(model) => setChoice({ ...manual, model, thinkingOptionId: undefined })} />
-      </EventFieldRow>
-      <EventFieldRow narrow={narrow}>
-        {(modes.length > 0 || modeId) && <Select {...layout} fieldKey="permission" label={t("schedulePermissions")}
-          value={modeId ?? ""} options={modeOptions} disabled={pending}
-          onChange={(modeId) => setChoice({ ...manual, modeId: modeId || undefined })} />}
-        {(thinking.length > 0 || thinkingOptionId) ? <Select {...layout} fieldKey="thinking" error={attempted ? runtime.thinkingError : undefined} label={t("scheduleThinking")} value={thinkingOptionId ?? ""} disabled={pending}
-          options={[{ value: "", label: t("agentDefault") }, ...agentChoices(thinking)]}
-          onChange={(thinkingOptionId) => setChoice({ ...manual, thinkingOptionId })} />
-          : !narrow && <View style={{ flex: 1 }} />}
-      </EventFieldRow>
-      {providers.isLoading || options.isLoading ? <ModalLoading theme={theme} label={t("loading")} />
-        : options.isError && <View style={{ ...wrapRow, gap: 8 }}>
-          <Muted theme={theme}>{t("scheduleAgentUnavailable")}</Muted>
-          <Button theme={theme} label={t("retry")} onPress={() => { if (provider) void options.refetch(); }} />
-        </View>}
-  </AgentModelSelect>;
+  const agentFields = <EventAgentFields {...{ data, pending, choice, setChoice, chooseModel, runtime, attempted }} {...layout} />;
   if (deleting && saved) return <ConfirmDelete {...{ theme, data }} title={t("eventRemove")} description={t("eventRemoveHint")}
     onCancel={() => setDeleting(false)} onDelete={() => void apply({ action: "remove_event_task", ...saved })} />;
   return <FormCard theme={theme} title={t(task ? "eventEdit" : "eventAdd")} icon={source === "email" ? "MailPlus" : "Zap"}>
-    <View style={{ gap: 16 }} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
-    <EventFieldGroup theme={theme} narrow={narrow} testID="bot-event-trigger-group" title={t("eventTriggerGroup")}>
-      <EventFieldRow narrow={narrow}>
+    <View style={{ gap: 16 }} onLayout={onLayout}>
+    <FieldGroup theme={theme} narrow={narrow} testID="bot-event-trigger-group" title={t("eventTriggerGroup")}>
+      <FieldRow narrow={narrow}>
         <Select {...layout} fieldKey="source" label={t("eventSource")} value={source} disabled={pending}
           options={(Object.keys(eventSourceLabel) as Trigger["source"][]).map((value) => ({ value, label: t(eventSourceLabel[value]) }))}
           onChange={(value) => { setError(""); setSource(value); setEvent(sourceEvents[value][0]); }} />
         <Select<Trigger["event"]> {...layout} fieldKey="event" label={t("eventType")} value={event} disabled={pending || source !== "github"}
           options={sourceEvents[source].map((value) => ({ value, label: t(eventLabel[value]) }))} onChange={setEvent} />
-      </EventFieldRow>
+      </FieldRow>
       {source === "github" && <View style={{ gap: 8 }}>
         <Field theme={theme} label={t("eventRepository")} value={repository} onChangeText={setRepository}
           placeholder={t("eventRepositoryPlaceholder")} describedBy={repositoryHint}
@@ -313,7 +269,7 @@ export function EventTaskEditor(props: Props & {
           void mail.run({ action: "reset", ...saved }).then(onClose).catch((error) => setError(data.label(error))).finally(() => setResetting(false));
         }} />
       </View>}
-    </EventFieldGroup>
+    </FieldGroup>
     {source === "email" ? <>
       <Disclosure theme={theme} icon="ListFilter" narrow={narrow} testID="mail-filters" title={t("mailFilter")}
         summary={filterSummary(t, filters)} summaryError={filterEditor.invalidRules.size ? t("mailFilterNeedsAttention") : undefined}
@@ -322,36 +278,39 @@ export function EventTaskEditor(props: Props & {
           <MailFilterEditor {...filterEditor} theme={theme} t={t} disabled={pending} />
         </MailPreview>
       </Disclosure>
-      <View style={{ backgroundColor: theme.colors.surface2, borderRadius: 8, padding: narrow ? 12 : 16, gap: 12 }}>
-      <Field theme={theme} label={t("eventPrompt")} value={prompt} onChangeText={setPrompt} placeholder={t("eventPromptPlaceholder")}
-        error={attempted && !prompt.trim() ? t("taskPromptRequired") : undefined} multiline maxLength={32_000} editable={!pending} />
-        {email?.forward && <MailSelect theme={theme} label={t("mailNextAction")} value={keepForward ? "forward" : "notify"} disabled={pending}
+      <FieldGroup {...{ theme, narrow }}>
+        <Field theme={theme} label={t("eventPrompt")} value={prompt} onChangeText={setPrompt} placeholder={t("eventPromptPlaceholder")}
+          error={attempted && !prompt.trim() ? t("taskPromptRequired") : undefined} multiline maxLength={32_000} editable={!pending} />
+        {email?.forward && <SelectField theme={theme} label={t("mailNextAction")} value={keepForward ? "forward" : "notify"} disabled={pending}
           choices={[{ value: "notify", label: t("mailFollowInstructions") }, { value: "forward", label: t("mailForward") }]}
           onChange={(value) => setKeepForward(value === "forward")} />}
-      </View>
+      </FieldGroup>
       <Disclosure theme={theme} icon="SlidersHorizontal" narrow={narrow} title={t("mailRunSettings")}
         summary={runtime.summary} summaryError={runtime.summaryError} expanded={runExpanded}
         onToggle={() => { setRunExpanded(!runExpanded); setOpen(undefined); }}>
         {agentFields}
       </Disclosure>
-    </> : <EventFieldGroup theme={theme} narrow={narrow} testID="bot-event-execution-group" title={t("eventExecutionGroup")}>
+    </> : <FieldGroup theme={theme} narrow={narrow} testID="bot-event-execution-group" title={t("eventExecutionGroup")}>
       {agentFields}
       <Field theme={theme} label={t("eventPrompt")} value={prompt} onChangeText={setPrompt} placeholder={t("eventPromptPlaceholder")}
         error={attempted && !prompt.trim() ? t("taskPromptRequired") : undefined} multiline maxLength={32_000} editable={!pending} />
-    </EventFieldGroup>}
+    </FieldGroup>}
     {(source !== "email" || !!mailBox) && <Muted theme={theme}>{t("eventAutoRunHint")}</Muted>}
     {(error || (attempted && (source === "email" && emailIssue || !runtime.agent))) && <Message theme={theme}
       text={error || t(source === "email" && emailIssue ? emailIssue : "eventConfigUnavailable")} />}
-    {<ActionBar leading={saved && <Button theme={theme} label={t("eventDelete")} icon="Trash2" iconOnly danger disabled={pending}
+    <ActionBar leading={saved && <Button theme={theme} label={t("eventDelete")} icon="Trash2" iconOnly danger disabled={pending}
       onPress={() => setDeleting(true)} />}>
       {saved && <Button theme={theme} outline label={t(task.enabled ? "pause" : "resume")} disabled={pending}
+        busy={action === "pause_event_task" || action === "resume_event_task"}
         onPress={() => {
           if (!task.enabled && !runtime.agent) { setAttempted(true); setRunExpanded(true); return; }
           void apply({ action: task.enabled ? "pause_event_task" : "resume_event_task", ...saved });
         }} />}
-      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onClose} />
-      {(source !== "email" || sameStoredMailbox || mail.connections.some(({ folders }) => folders.length)) && <Button theme={theme} primary label={t(source === "email" && !saved ? "mailSaveEnable" : "save")} busy={pending} onPress={save} />}
-    </ActionBar>}
+      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onClose} />
+      {(source !== "email" || sameStoredMailbox || mail.connections.some(({ folders }) => folders.length)) &&
+        <Button theme={theme} primary label={t(source === "email" && !saved ? "mailSaveEnable" : "save")} disabled={pending}
+          busy={action === "create_event_task" || action === "update_event_task"} onPress={save} />}
+    </ActionBar>
     </View>
   </FormCard>;
 }
@@ -452,7 +411,7 @@ export function EventConnectionSettings(props: Props & { taskId: string; onClose
     {loading && <ModalLoading theme={theme} label={t("loading")} />}
     {!loading && (!task || connection.isError) && <ModalState theme={theme} icon="CircleAlert" error
       text={tasks.isError || connection.isError ? data.label(tasks.error ?? connection.error) : t("stale")}>
-      {(tasks.isError || connection.isError) && <Button theme={theme} label={t("retry")}
+      {(tasks.isError || connection.isError) && <Button theme={theme} primary label={t("retry")}
         onPress={() => void (tasks.isError ? tasks.refetch() : connection.refetch())} />}
     </ModalState>}
     {task && fields && <>
@@ -471,12 +430,12 @@ export function EventConnectionSettings(props: Props & { taskId: string; onClose
         flexDirection: "row", flexWrap: "wrap", columnGap: 16, rowGap: 8, paddingVertical: 8, paddingHorizontal: 12,
         borderRadius: 8, backgroundColor: theme.colors.surface2,
       }}>
-        <EventReadField theme={theme} label={t("eventConnectionType")}>
+        <ReadField theme={theme} label={t("eventConnectionType")}>
           <ModalText theme={theme} strong>{t(eventLabel[task.trigger.event])}</ModalText>
-        </EventReadField>
-        {github && <EventReadField theme={theme} label={t("eventRepository")}>
+        </ReadField>
+        {github && <ReadField theme={theme} label={t("eventRepository")}>
           <ModalText theme={theme} strong>{github.repository}</ModalText>
-        </EventReadField>}
+        </ReadField>}
       </View>
       {([
         [github ? "eventPayloadUrl" : "eventUrl", fields.url, fields.url],

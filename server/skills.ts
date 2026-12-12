@@ -9,6 +9,7 @@ import { isWindowsDeviceName } from "./windows-filenames.ts";
 
 const validName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const linkPart = /^[\w.-]+$/;
+type SkillDraft = Pick<Skill, "id" | "description" | "body">;
 type SkillLink = { repo: string; name?: string; ref?: string; path?: string };
 
 export function parseSkillLink(source: string): SkillLink {
@@ -179,7 +180,7 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     }
     return skills.sort((a, b) => a.id.localeCompare(b.id));
   }
-  async function prepareWrite(input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) {
+  async function prepareWrite(input: SkillDraft, source: "bot" | "user", creating: boolean) {
     const existing = await locate(input.id);
     if (creating && existing) throw new Error("SKILL_EXISTS");
     if (!creating && !existing) throw new Error("SKILL_NOT_FOUND");
@@ -193,7 +194,7 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     document.set("description", input.description.replace(/\s+/g, " "));
     return { path, file, before, original, result: `---\n${document.toString()}---\n\n${input.body}\n` };
   }
-  async function commitWrite(input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean, expected?: string) {
+  async function commitWrite(input: SkillDraft, source: "bot" | "user", creating: boolean, expected?: string) {
     const { path, file, before, original, result } = await prepareWrite(input, source, creating);
     if (expected !== undefined && original !== expected) throw new Error("REVIEW_CONFLICT");
     if (creating) {
@@ -272,37 +273,32 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     }
   }
 
-  function importSkills(source: string, selected?: string[], revision?: string) {
-    return withSource(source, protectedRoot, revision, (items) => copyImported(pickSkills(items, selected)));
-  }
-
-  async function restore(id: string, source: "bot" | "user") {
-    const path = await locate(id);
-    if (!path) throw new Error("SKILL_NOT_FOUND");
-    await ensureDestination(path);
-    const skill = await readSkill(path, id, dirname(path) === activePath);
-    if (source === "bot" && skill?.source !== "bot") throw new Error("SKILL_USER_OWNED");
-    if (!skill?.canRestore) throw new Error("SKILL_NO_HISTORY");
-    await rename(join(backupPath, id + ".md"), join(path, "SKILL.md"));
-  }
-
-  async function toggle(id: string, enabled: boolean) {
-    const path = await locate(id);
-    if (!path) throw new Error("SKILL_NOT_FOUND");
-    const directory = enabled ? activePath : inactivePath;
-    if (dirname(path) !== directory) {
-      await ensureDestination(directory);
-      await rename(path, join(directory, id));
+  async function commitManagement(input: SkillManagementChange, source: "bot" | "user" = "bot") {
+    if (input.action === "import") {
+      return withSource(input.source, protectedRoot, input.revision, (items) => copyImported(pickSkills(items, input.selected)));
     }
-  }
-
-  async function remove(id: string) {
+    const { id } = input;
     const path = await locate(id);
     if (!path) throw new Error("SKILL_NOT_FOUND");
-    if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
-    await rm(path, { recursive: true });
-    await rm(join(provenancePath, id + ".json"), { force: true });
-    await rm(join(backupPath, id + ".md"), { force: true });
+    if (input.action === "restore") {
+      await ensureDestination(path);
+      const skill = await readSkill(path, id, dirname(path) === activePath);
+      if (source === "bot" && skill?.source !== "bot") throw new Error("SKILL_USER_OWNED");
+      if (!skill?.canRestore) throw new Error("SKILL_NO_HISTORY");
+      return rename(join(backupPath, id + ".md"), join(path, "SKILL.md"));
+    }
+    if (input.action === "toggle") {
+      const directory = input.enabled ? activePath : inactivePath;
+      if (dirname(path) === directory) return;
+      await ensureDestination(directory);
+      return rename(path, join(directory, id));
+    }
+    if (input.action === "delete") {
+      if (await realpath(path) !== path) throw new Error("INVALID_SKILL_SOURCE");
+      await rm(path, { recursive: true });
+      await rm(join(provenancePath, id + ".json"), { force: true });
+      await rm(join(backupPath, id + ".md"), { force: true });
+    }
   }
 
   return {
@@ -316,7 +312,7 @@ export function createSkills(workspace: string, protectedRoot?: string) {
     },
     commitWrite,
     copyImported,
-    previewWrite: async (input: { id: string; description: string; body: string }, creating: boolean) => {
+    previewWrite: async (input: SkillDraft, creating: boolean) => {
       const { original, result } = await prepareWrite(input, "bot", creating);
       return { before: original, after: result };
     },
@@ -328,21 +324,6 @@ export function createSkills(workspace: string, protectedRoot?: string) {
         return picked.map(({ skill }) => skill);
       }),
     preview: (source: string) => withSource(source, protectedRoot, undefined, async (items) => items.map(({ skill }) => skill)),
-    write: async (input: { id: string; description: string; body: string }, source: "bot" | "user", creating: boolean) => {
-      await commitWrite(input, source, creating);
-      return list();
-    },
-    import: async (...args: Parameters<typeof importSkills>) => { await importSkills(...args); return list(); },
-    toggle: async (...args: Parameters<typeof toggle>) => { await toggle(...args); return list(); },
-    restore: async (...args: Parameters<typeof restore>) => { await restore(...args); return list(); },
-    remove: async (...args: Parameters<typeof remove>) => { await remove(...args); return list(); },
-    commitManagement: async (input: SkillManagementChange) => {
-      switch (input.action) {
-        case "import": return importSkills(input.source, input.selected, input.revision);
-        case "toggle": return toggle(input.id, input.enabled);
-        case "restore": return restore(input.id, "bot");
-        case "delete": return remove(input.id);
-      }
-    },
+    commitManagement,
   };
 }

@@ -4,7 +4,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 
 import { SelectPopup } from "../select-popup";
-import { Button, ModalText, useFieldStyle, useUiMetrics, type Theme } from "../ui";
+import { Button, ErrorDescription, ModalText, useFieldStyle, useUiMetrics, type Theme } from "../ui";
 
 const row: ViewStyle = { flexDirection: "row", alignItems: "center", gap: 8 };
 
@@ -106,6 +106,19 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
       </SelectViewport>
     </SelectPopup>}
   </>;
+}
+
+export function SelectField<Value extends string>({ inline, fieldLabel, ...props }: Pick<SelectProps<Value>,
+  "theme" | "label" | "value" | "choices" | "onChange" | "disabled" | "error" | "displayValue" | "placeholder"
+> & { inline?: boolean; fieldLabel?: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const errorId = useId();
+  return <View style={{ ...(inline && { flexGrow: 1, flexBasis: 135 }), minWidth: 0, gap: 8 }}>
+    {fieldLabel ?? <ModalText theme={props.theme} strong size="caption">{props.label}</ModalText>}
+    <Select {...props} expanded={expanded} descriptionId={props.error ? errorId : undefined}
+      onToggle={() => setExpanded(!expanded)} onClose={() => setExpanded(false)} />
+    {props.error && <ErrorDescription id={errorId} text={props.error} />}
+  </View>;
 }
 
 export function AgentModelSelect({ theme, labels, profiles, profileId, pending, unavailable, retry, prefillProfiles, help, onChange, children }: {

@@ -722,6 +722,44 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal(reloads, 1);
   });
 
+  await t.test("settings return updated Skills and Bot tools respect user-owned revisions", async () => {
+    const settings = (change) => rpc({ op: "skills", id: "primary", change }, { paseo });
+    const tool = newTab.tools.find(({ name }) => name === "bot_skills");
+    const context = { agent: { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex",
+      cwd, title: null, background: false, metadata }, paseo };
+    const skill = { id: "weekly", description: "Weekly report", body: "Summary" };
+    const created = await settings({ action: "create", ...skill });
+    assert.equal(created.skills[0].source, "user");
+    await settings({ action: "edit", ...skill, body: "Revised" });
+    const restore = { action: "restore", id: skill.id };
+    assert.equal((await tool.execute({ change: restore }, context)).text, "SKILL_USER_OWNED");
+    assert.equal((await settings(restore)).skills[0].body, "Summary");
+    assert.equal((await settings({ action: "toggle", id: skill.id, enabled: false })).skills[0].enabled, false);
+    assert.deepEqual((await settings({ action: "delete", id: skill.id })).skills, []);
+    assert.equal((await tool.execute({ change: { action: "import", source: cwd } }, context)).text, "INVALID_SKILL_SOURCE");
+  });
+
+  await t.test("schedule settings and chat both require explicit models for a Bot using a host profile", async (t) => {
+    const store = createStore(join(root, ".."), false);
+    const { agentConfig } = await store.get("primary");
+    t.after(() => store.update("primary", { agentConfig }));
+    await store.update("primary", { agentConfig: { profileId: "private" } });
+    const tool = newTab.tools.find(({ name }) => name === "bot_tasks");
+    const context = { agent: { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex",
+      cwd, title: null, background: false, metadata }, paseo };
+    for (const [agent, error] of [
+      [undefined, "SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED"],
+      [{ inherit: true }, "SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED"],
+      [{ profileId: "private" }, "SCHEDULE_HOST_MODEL_REFERENCE_UNSUPPORTED"],
+      [{ provider: "codex" }, "SCHEDULE_EXPLICIT_MODEL_REQUIRED"],
+      [{ provider: "codex", model: "missing" }, "TASK_AGENT_UNAVAILABLE"],
+    ]) {
+      const change = { action: "save", prompt: "Status", cron: "0 9 * * 1", timezone: "UTC", agent };
+      assert.equal((await rpc({ op: "tasks", id: "primary", change }, { paseo })).error, error);
+      assert.equal((await tool.execute({ change }, context)).text, error);
+    }
+  });
+
   const memoryTool = newTab.tools.find(({ name }) => name === "bot_mem_ls");
   const memoryResult = await memoryTool.execute({}, {
     agent: { id: "new-tab-agent", workspaceId: "wks-1", parentAgentId: null, provider: "codex", cwd, title: null, background: false, metadata },

@@ -1,16 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { Icon, SettingsCard, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { Linking, Platform, Pressable, View, type TextInput } from "react-native";
+import { Icon, SettingsCard, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
+import { Linking, Platform, Pressable, Switch, Text, View, type TextInput } from "react-native";
 import { MEMORY_CATEGORIES, skillId, type BotAgentConfig, type Memory, type MemoryCategory, type Skill, type Task } from "../shared/bots";
 import { assistantErrorKey, type AssistantData, type AssistantResult } from "./data";
 import { categoryMessageKey, countMemoryFilters, filterMemories, isMemoryExpired, MEMORY_FILTER_ORDER, parseTagInput, type MemoryFilter } from "./memory-filter";
 import type { EventTask } from "../shared/event-tasks";
 import { clearSuspendedMailEvent, suspendedMailEvent, EventConnectionSettings, EventTaskEditor, EventTaskList } from "./event-tasks";
 import { HubReviewDetails } from "./review-panel";
+import { SelectField } from "./rnr/select";
 import { useScheduleAgent } from "./schedule-agent";
 import { parseTiming, repeatOptions, toCron, type Repeat, type ScheduleTiming } from "./schedule-timing";
-import { ActionBar, Button, CollectionRow, ConfirmDelete, Disclosure, Field, Input, ModalLoading, ModalState, ModalText, Muted, Status, row, wrapRow, useUiMetrics, type Theme } from "./ui";
+import { ActionBar, Button, CollectionRow, ConfirmDelete, Disclosure, Field, FieldGroup, FieldRow, Input, ModalLoading, ModalState, ModalText, Muted, ReadField, Status, row, wrapRow, useFieldLayout, useUiMetrics, type Theme } from "./ui";
 import { focusFirstControl } from "./web";
 
 type Props = { theme: Theme; id: string; data: AssistantData };
@@ -34,6 +35,27 @@ function displayDate(value: string, locale: string, timeZone?: string) {
 
 const taskKinds = ["schedule", "event"] as const;
 type TaskKind = (typeof taskKinds)[number];
+
+function MemoryChoices<Value extends MemoryFilter>({ theme, options, value, label, onChange, grouped }: {
+  theme: Theme; options: readonly Value[]; value: Value; label(value: Value): string; onChange(value: Value): void; grouped?: boolean;
+}) {
+  const { target } = useUiMetrics();
+  const { border, foregroundMuted, surface0, surface1, surface2 } = theme.colors;
+  return <View style={{ ...wrapRow, gap: 6 }}>
+    {options.map((option) => {
+      const selected = value === option;
+      return <Pressable key={option} accessibilityRole="button" accessibilityState={{ selected }}
+        onPress={() => onChange(option)}
+        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+          minWidth: target, minHeight: target, paddingHorizontal: 10, alignItems: "center", justifyContent: "center",
+          borderRadius: 999, borderWidth: 1, borderColor: selected ? foregroundMuted : border,
+          backgroundColor: selected ? (grouped ? surface0 : surface2) : hovered || pressed ? surface1 : "transparent",
+        })}>
+        <ModalText theme={theme} size="caption" strong={selected} muted={!selected}>{label(option)}</ModalText>
+      </Pressable>;
+    })}
+  </View>;
+}
 
 function TaskSegments({ theme, t, kind, onChange, children }: {
   theme: Theme; t: AssistantData["t"]; kind: TaskKind; onChange(kind: TaskKind): void; children: ReactNode;
@@ -189,7 +211,7 @@ export function Collection({ theme, id, data, locale, tab, details, hostId, onSu
 
   if (query.isPending) return section(<ModalLoading theme={theme} label={t("loading")} />);
   if (query.isError && !query.data) return section(<ModalState theme={theme} text={label(query.error)} icon="CircleAlert" error>
-    <Button theme={theme} label={t("retry")} onPress={() => void query.refetch()} />
+    <Button theme={theme} primary label={t("retry")} onPress={() => void query.refetch()} />
   </ModalState>);
 
   const hasAny = tab === "memory" ? memoryList.length > 0 : entries.length > 0;
@@ -219,23 +241,8 @@ export function Collection({ theme, id, data, locale, tab, details, hostId, onSu
         </View>}
         <View style={{ ...wrapRow, justifyContent: "flex-end", marginLeft: "auto" }}>{actions}</View>
       </View>
-      {tab === "memory" && memoryCounts && <View style={{ ...wrapRow, gap: 6 }}>
-        {MEMORY_FILTER_ORDER.map((filter) => {
-          const selected = memFilter === filter;
-          const count = memoryCounts[filter];
-          return <Pressable key={filter} accessibilityRole="button" accessibilityState={{ selected }}
-            onPress={() => setMemFilter(filter)}
-            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-              paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1,
-              borderColor: selected ? theme.colors.foregroundMuted : theme.colors.border,
-              backgroundColor: selected ? theme.colors.surface2 : hovered || pressed ? theme.colors.surface1 : "transparent",
-            })}>
-            <ModalText theme={theme} size="caption" strong={selected} muted={!selected}>
-              {`${filterLabel(filter)} (${count})`}
-            </ModalText>
-          </Pressable>;
-        })}
-      </View>}
+      {tab === "memory" && memoryCounts && <MemoryChoices theme={theme} options={MEMORY_FILTER_ORDER} value={memFilter}
+        onChange={setMemFilter} label={(filter) => `${filterLabel(filter)} (${memoryCounts[filter]})`} />}
       {entries.length ? <View>
         {entries.map((item, index) => {
           const { title, body, pinned, meta } = describe(item);
@@ -304,7 +311,7 @@ function HubEventTasks({ theme, id, data, hostId }: Props & { hostId?: string })
     <HubReviewDetails draft={review} {...{ theme, t }} showPrompt />
     <Status theme={theme} text={reviewError} />
     <ActionBar>
-      <Button theme={theme} outline label={t("cancel")} disabled={working}
+      <Button theme={theme} quiet label={t("cancel")} disabled={working}
         onPress={() => void changeBinding({ action: "resolve_hub_review", id: review.id, decision: "discard" })} />
       <Button theme={theme} primary label={t(review.action === "bind" ? "hubBind" : "hubUnbind")} busy={working}
         onPress={() => void changeBinding({ action: "resolve_hub_review", id: review.id, decision: "confirm" })} />
@@ -369,7 +376,7 @@ function EditorActions({ theme, data, onClose, save, remove, children, saveDisab
     <Status theme={theme} text={error} />
     <ActionBar leading={remove && <Button theme={theme} label={t("remove")}
       icon="Trash2" iconOnly danger disabled={pending} onPress={remove} />}>
-      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onClose} />
+      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onClose} />
       {children}
       {save && <Button theme={theme} primary label={t("save")} disabled={pending || saveDisabled} busy={saving} onPress={save} />}
     </ActionBar>
@@ -383,7 +390,7 @@ function ResetMemoryCache({ theme, id, data, onCancel, onDone }: Props & { onCan
     <ModalText theme={theme} muted>{t("memResetCacheHint")}</ModalText>
     <Status theme={theme} text={error} />
     <ActionBar>
-      <Button theme={theme} outline label={t("cancel")} disabled={pending} onPress={onCancel} />
+      <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onCancel} />
       <Button theme={theme} label={t("memResetCacheConfirm")} primary danger busy={pending}
         onPress={() => void change({ op: "memory", id, change: { action: "reset-cache" } }).then((res) => { if (res) onDone(); })} />
     </ActionBar>
@@ -399,15 +406,23 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
   const [importance, setImportance] = useState<number>(item?.importance ?? 3);
   const [pinned, setPinned] = useState<boolean>(item?.pinned ?? false);
   const [expiresAt, setExpiresAt] = useState(item?.expiresAt ?? "");
+  const expiresHint = useId();
+  const expiryInput = useRef<TextInput>(null);
+  const detailsInput = useRef<TextInput>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const trimmedExpires = expiresAt.trim();
+  const invalidExpiry = !!trimmedExpires && !Number.isFinite(Date.parse(trimmedExpires));
   const [deleting, setDeleting] = useState(false);
   const { t, change, pending } = data;
-  const { target } = useUiMetrics();
+  const { target, inset } = useUiMetrics();
 
   async function save() {
-    if (!l2.trim()) return data.setError(t("incomplete"));
-    const trimmedExpires = expiresAt.trim();
-    if (trimmedExpires && !Number.isFinite(Date.parse(trimmedExpires))) {
-      return data.setError(t("invalidExpiresAt"));
+    setAttempted(true);
+    if (!l2.trim()) return detailsInput.current?.focus();
+    if (invalidExpiry) {
+      setAdvanced(true);
+      return expiryInput.current?.focus();
     }
     const result = await change({
       op: "memory",
@@ -451,56 +466,51 @@ function MemoryEditor({ theme, id, data, locale, item, onClose }: Props & { loca
   }
 
   return <View style={{ gap: 16 }}>
-    <View style={{ gap: 8 }}>
-      <ModalText theme={theme} strong size="caption">{t("memCategory")}</ModalText>
-      <View style={{ ...wrapRow, gap: 6 }}>
-        {MEMORY_CATEGORIES.map((value) => {
-          const selected = category === value;
-          return <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected }}
-            onPress={() => setCategory(value)}
-            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-              paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1,
-              borderColor: selected ? theme.colors.foregroundMuted : theme.colors.border,
-              backgroundColor: selected ? theme.colors.surface2 : hovered || pressed ? theme.colors.surface1 : "transparent",
-            })}>
-            <ModalText theme={theme} size="caption" strong={selected} muted={!selected}>
-              {t(categoryMessageKey(value))}
-            </ModalText>
-          </Pressable>;
-        })}
+    <FieldGroup theme={theme}>
+      <View style={{ gap: 8 }}>
+        <ModalText theme={theme} strong size="caption">{t("memCategory")}</ModalText>
+        <MemoryChoices<MemoryCategory> theme={theme} options={MEMORY_CATEGORIES} value={category} grouped
+          onChange={setCategory} label={(value) => t(categoryMessageKey(value))} />
       </View>
-    </View>
-    <Field {...{ theme }} label={t("memL0")} placeholder={t("memL0Placeholder")} value={l0} onChangeText={setL0} maxLength={200} />
-    <Field {...{ theme }} label={t("memL2")} placeholder={t("memoryPlaceholder")} value={l2} onChangeText={setL2} multiline maxLength={32_000} />
+      <Field theme={theme} label={t("memL0")} placeholder={t("memL0Placeholder")} value={l0} onChangeText={setL0} maxLength={200} />
+      <Field theme={theme} label={t("memL2")} placeholder={t("memoryPlaceholder")} value={l2} onChangeText={setL2}
+        inputRef={detailsInput} error={attempted && !l2.trim() ? t("incomplete") : undefined} multiline maxLength={32_000} />
+    </FieldGroup>
 
-    <Disclosure theme={theme} icon="SlidersHorizontal" title={t("memAdvanced")}>
-        <Field {...{ theme }} label={t("memL1")} placeholder={t("memL1Placeholder")} value={l1} onChangeText={setL1} multiline maxLength={1200} />
-        <Field {...{ theme }} label={t("memTags")} placeholder={t("memTagsPlaceholder")} value={tagsText} onChangeText={setTagsText} maxLength={200} />
-        <View style={{ gap: 8 }}>
-          <ModalText theme={theme} strong size="caption">{t("memImportance")}</ModalText>
-          <View style={{ ...row, gap: 6 }}>
-            {[1, 2, 3, 4, 5].map((value) => {
-              const selected = importance === value;
-              return <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected }}
-                onPress={() => setImportance(value)}
-                style={{
-                  minWidth: target, minHeight: target, borderRadius: 8, borderWidth: 1,
-                  alignItems: "center", justifyContent: "center",
-                  borderColor: selected ? theme.colors.accent : theme.colors.border,
-                  backgroundColor: selected ? theme.colors.surface2 : "transparent",
-                }}>
-                <ModalText theme={theme} strong={selected}>{String(value)}</ModalText>
-              </Pressable>;
-            })}
-          </View>
+    <Disclosure theme={theme} narrow={inset === 16} icon="SlidersHorizontal" title={t("memAdvanced")}
+      expanded={advanced} onToggle={() => setAdvanced(!advanced)}>
+      <Field {...{ theme }} label={t("memL1")} placeholder={t("memL1Placeholder")} value={l1} onChangeText={setL1} multiline maxLength={1200} />
+      <Field {...{ theme }} label={t("memTags")} placeholder={t("memTagsPlaceholder")} value={tagsText} onChangeText={setTagsText} maxLength={200} />
+      <View style={{ gap: 8 }}>
+        <ModalText theme={theme} strong size="caption">{t("memImportance")}</ModalText>
+        <View style={{ ...wrapRow, gap: 6 }}>
+          {[1, 2, 3, 4, 5].map((value) => {
+            const selected = importance === value;
+            return <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected }}
+              onPress={() => setImportance(value)}
+              style={{
+                minWidth: target, minHeight: target, borderRadius: 8, borderWidth: 1,
+                alignItems: "center", justifyContent: "center",
+                borderColor: selected ? theme.colors.accent : theme.colors.border,
+                backgroundColor: selected ? theme.colors.surface0 : "transparent",
+              }}>
+              <ModalText theme={theme} strong={selected}>{String(value)}</ModalText>
+            </Pressable>;
+          })}
         </View>
-        <SettingsCard>
-          <SettingsSwitch label={t("memPinned")} value={pinned} disabled={pending} onValueChange={setPinned} />
-        </SettingsCard>
-        <Field {...{ theme }} label={t("memExpiresAt")} placeholder={t("memExpiresPlaceholder")} value={expiresAt} onChangeText={setExpiresAt} code maxLength={64} />
+      </View>
+      <SettingsCard>
+        <SettingsSwitch label={t("memPinned")} value={pinned} disabled={pending} onValueChange={setPinned} />
+      </SettingsCard>
+      <View style={{ gap: 4 }}>
+        <Field theme={theme} label={t("memExpiresAt")} describedBy={expiresHint} value={expiresAt} onChangeText={setExpiresAt}
+          inputRef={expiryInput} autoFocus={attempted && invalidExpiry} error={attempted && invalidExpiry ? t("invalidExpiresAt") : undefined}
+          code maxLength={64} />
+        <View nativeID={expiresHint}><Muted theme={theme}>{t("memExpiresPlaceholder")}</Muted></View>
+      </View>
     </Disclosure>
 
-    {item && item.history.length > 0 && <Disclosure theme={theme} icon="History" title={t("memHistoryTitle")}
+    {item && item.history.length > 0 && <Disclosure theme={theme} narrow={inset === 16} icon="History" title={t("memHistoryTitle")}
       summary={t("memHistoryCount", { count: item.history.length })}>
         {[...item.history].reverse().map((entry) => (
           <View key={entry.revision + entry.at} style={{ gap: 2 }}>
@@ -533,10 +543,14 @@ function SkillEditor({ theme, id, data, item, onClose }: Props & { item?: Skill;
   }
   if (deleting) return <ConfirmDelete {...{ theme, data }} onCancel={() => setDeleting(false)} onDelete={() => void commit(true)} />;
   return <View style={{ gap: 16 }}>
-    {item ? <ModalText {...{ theme }} size="title" strong>{item.id}</ModalText>
-      : <Field {...{ theme }} label={t("skillName")} placeholder={t("skillNamePlaceholder")} value={name} onChangeText={setName} code maxLength={64} />}
-    <Field {...{ theme }} label={t("skillDescription")} placeholder={t("skillDescriptionPlaceholder")} value={description} onChangeText={setDescription} maxLength={1024} />
-    <Field {...{ theme }} label={t("skillBody")} placeholder={t("skillBodyPlaceholder")} value={body} onChangeText={setBody} multiline maxLength={32_000} />
+    <FieldGroup theme={theme}>
+      {item ? <ModalText theme={theme} size="title" strong wrap>{item.id}</ModalText>
+        : <Field theme={theme} label={t("skillName")} placeholder={t("skillNamePlaceholder")} value={name} onChangeText={setName} code maxLength={64} />}
+      <Field theme={theme} label={t("skillDescription")} placeholder={t("skillDescriptionPlaceholder")} value={description} onChangeText={setDescription} maxLength={1024} />
+    </FieldGroup>
+    <FieldGroup theme={theme}>
+      <Field theme={theme} label={t("skillBody")} placeholder={t("skillBodyPlaceholder")} value={body} onChangeText={setBody} multiline maxLength={32_000} />
+    </FieldGroup>
     {item && <SettingsCard><SettingsSwitch label={t("enabled")} value={enabled} disabled={pending}
       onValueChange={(value) => void change({ op: "skills", id, change: { action: "toggle", id: item.id, enabled: value } })
         .then((result) => { if (result) setEnabled(value); })} /></SettingsCard>}
@@ -552,6 +566,7 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
   const [preview, setPreview] = useState<Skill[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const { t, change, pending } = data;
+  const { monoFontFamily, codeFontSize, inset } = useUiMetrics();
   async function inspect() {
     if (!source.trim()) return data.setError(t("incomplete"));
     const result = await change({ op: "skills", id, change: { action: "preview", source } });
@@ -562,8 +577,21 @@ function ImportSkills({ theme, id, data, onClose }: Props & { onClose(): void })
   }
   return <View style={{ gap: 16 }}>
     {preview ? <SettingsCard>
-      {preview.map((item, index) => <SettingsSwitch key={item.id + index} label={item.id} hint={[item.description, item.revision?.slice(0, 8)].filter(Boolean).join(" · ")}
-        value={selected.includes(item.id)} onValueChange={(on) => setSelected((list) => on ? [...list, item.id] : list.filter((key) => key !== item.id))} />)}
+      {preview.map((item, index) => {
+        const checked = selected.includes(item.id);
+        return <SettingsRow key={item.id + index} label={item.id} hint={item.description}>
+          <View style={row}>
+            {item.revision && <Text numberOfLines={1} style={{ fontFamily: monoFontFamily, fontSize: codeFontSize, color: theme.colors.foregroundMuted }}>
+              {item.revision.slice(0, 8)}
+            </Text>}
+            <Switch accessibilityLabel={t("import") + " " + item.id} value={checked}
+              style={Platform.OS === "web" && (inset === 16 ? { width: 44, height: 26 } : { width: 34, height: 20 })}
+              trackColor={{ false: theme.colors.surface1, true: theme.colors.accent }}
+              thumbColor={checked ? theme.colors.accentForeground : theme.colors.foregroundMuted}
+              onValueChange={(on) => setSelected((list) => on ? [...list, item.id] : list.filter((key) => key !== item.id))} />
+          </View>
+        </SettingsRow>;
+      })}
     </SettingsCard> : <Field {...{ theme }} label={t("importSource")} placeholder={t("importSourcePlaceholder")} value={source} onChangeText={setSource} code maxLength={2048} />}
     <EditorActions {...{ theme, data }} onClose={onClose}>
       <Button {...{ theme }} label={t(preview ? "import" : "preview")} primary busy={pending}
@@ -596,6 +624,8 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
   const { configuration, fields: agentFields } = useScheduleAgent(item?.agent, defaults, independent, data, theme, id, hostId);
   const { t, change, pending } = data;
   const { target } = useUiMetrics();
+  const { narrow, onLayout } = useFieldLayout();
+  const stacked = narrow || repeat === "customCron";
   const timezone = item?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const monthly = repeat === "repeatMonthly";
   const showDays = monthly || repeat === "repeatWeekly";
@@ -628,22 +658,31 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
     else onClose();
   }
   if (deleting) return <ConfirmDelete {...{ theme, data }} onCancel={() => setDeleting(false)} onDelete={() => void action("delete")} />;
-  return <View style={{ gap: 24 }}>
-    <View style={{ gap: 16 }}>
-      <Field {...{ theme }} label={t("taskPrompt")} placeholder={t("taskPromptPlaceholder")} value={prompt} onChangeText={setPrompt}
+  return <View style={{ gap: 16 }} onLayout={onLayout}>
+    <FieldGroup {...{ theme, narrow }} title={t("scheduleContentGroup")}>
+      <Field theme={theme} label={t("taskPrompt")} placeholder={t("taskPromptPlaceholder")} value={prompt} onChangeText={setPrompt}
         inputRef={promptInput} error={attempted && !prompt.trim() ? t("taskPromptRequired") : undefined} multiline maxLength={32_000} />
-      <Field {...{ theme }} label={t("taskName")} placeholder={t("taskNamePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
-    </View>
-    <View style={{ gap: 16 }}>
-      <SettingsCard>
-        <SettingsSelect label={t("repeat")} value={repeat} disabled={pending}
-          options={repeatOptions.map((value) => ({ value, label: t(value) }))}
-          onValueChange={(value) => {
-            if (value === "customCron" && !expression) setExpression(cron ?? "");
-            data.setError("");
-            setRepeat(value);
-          }} />
-      </SettingsCard>
+      <Field theme={theme} label={t("taskName")} placeholder={t("taskNamePlaceholder")} value={name} onChangeText={setName} maxLength={80} />
+    </FieldGroup>
+    <FieldGroup {...{ theme, narrow }} title={t("scheduleTimingGroup")}>
+      <FieldRow narrow={stacked}>
+        <View style={!stacked && { flex: 1, minWidth: 0 }}>
+          <SelectField theme={theme} label={t("repeat")} value={repeat} disabled={pending}
+            choices={repeatOptions.map((value) => ({ value, label: t(value) }))}
+            onChange={(value) => {
+              if (value === "customCron" && !expression) setExpression(cron ?? "");
+              data.setError("");
+              setRepeat(value);
+            }} />
+        </View>
+        <View style={!stacked && { flex: 1, minWidth: 0 }}>
+          {repeat === "customCron"
+            ? <Field theme={theme} label={t("cadence")} placeholder="0 9 * * 1-5" value={expression} onChangeText={setExpression}
+              inputRef={timingInput} error={timingError} code maxLength={100} />
+            : <Field theme={theme} label={t("time")} placeholder="09:00" value={time} onChangeText={setTime}
+              inputRef={timingInput} error={missingDays ? undefined : timingError} code maxLength={5} />}
+        </View>
+      </FieldRow>
       {showDays && <View ref={daysInput} style={{ gap: 8 }}>
         <ModalText theme={theme} strong size="caption">{t(monthly ? "monthDates" : "weekday")}</ModalText>
         <View style={{ ...wrapRow, gap: 4 }}>{(monthly ? monthDates : days).map((label, index) => {
@@ -654,28 +693,29 @@ function TaskEditor({ theme, id, data, item, defaults, hostId, days, onClose, on
               data.setError("");
               setSelectedDays((list) => list.includes(day) ? list.filter((value) => value !== day) : [...list, day]);
             }}
-            style={{ minHeight: target, minWidth: target, flexGrow: monthly ? 0 : 1, paddingHorizontal: 6, borderRadius: 8,
-              alignItems: "center", justifyContent: "center", borderWidth: 1,
-              borderColor: selected ? theme.colors.foregroundMuted : theme.colors.border,
-              backgroundColor: selected ? theme.colors.surface2 : "transparent" }}>
-            <ModalText theme={theme} strong={selected}>{label}</ModalText>
+            style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
+              minHeight: target, minWidth: target, flexGrow: monthly ? 0 : 1, paddingHorizontal: 6, borderRadius: 8,
+              alignItems: "center", justifyContent: "center", borderWidth: 1, opacity: pending ? 0.55 : 1,
+              borderColor: selected ? theme.colors.accent : theme.colors.border,
+              backgroundColor: selected ? theme.colors.accent : hovered || pressed ? theme.colors.surface1 : "transparent",
+            })}>
+            <ModalText theme={theme} strong={selected} color={selected ? theme.colors.accentForeground : undefined}>{label}</ModalText>
           </Pressable>;
         })}</View>
         {missingDays && <Status theme={theme} text={timingError} />}
         {monthly && dates.some((date) => date > 28) && <Muted theme={theme}>{t("missingMonthDates")}</Muted>}
       </View>}
-      {repeat === "customCron"
-        ? <Field {...{ theme }} label={t("cadence")} placeholder="0 9 * * 1-5" value={expression} onChangeText={setExpression}
-          inputRef={timingInput} error={timingError} code maxLength={100} />
-        : <Field {...{ theme }} label={t("time")} placeholder="09:00" value={time} onChangeText={setTime}
-          inputRef={timingInput} error={missingDays ? undefined : timingError} code maxLength={5} />}
-      <Muted {...{ theme }}>{timezone}</Muted>
-    </View>
-    {legacy && <SettingsCard>
-      <SettingsSwitch label={t("scheduleIndependent")} hint={t("scheduleConvertHint")}
-        value={independent} onValueChange={setIndependent} disabled={pending || item?.status === "completed"} />
-    </SettingsCard>}
-    {agentFields}
+      <ReadField theme={theme} label={t("reviewTimezone")}>
+        <ModalText theme={theme} wrap>{timezone}</ModalText>
+      </ReadField>
+    </FieldGroup>
+    <FieldGroup {...{ theme, narrow }} title={t("eventExecutionGroup")}>
+      {legacy && <SettingsCard>
+        <SettingsSwitch label={t("scheduleIndependent")} hint={t("scheduleConvertHint")}
+          value={independent} onValueChange={setIndependent} disabled={pending || item?.status === "completed"} />
+      </SettingsCard>}
+      {agentFields}
+    </FieldGroup>
     {item && item.status !== "completed" && <View style={wrapRow}>
       <Button {...{ theme }} outline label={t(item.status === "paused" ? "resume" : "pause")} disabled={pending}
         onPress={() => void action(item.status === "paused" ? "resume" : "pause")} />

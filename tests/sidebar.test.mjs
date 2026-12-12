@@ -28,8 +28,8 @@ const layouts = { compact: false, platform: "web" };
 const theme = { colors: { foreground: "#282828", foregroundMuted: "#555", surface0: "#fff", surface1: "#eee",
   surface2: "#ddd", accent: "#A04933", accentForeground: "#fff" } };
 const translator = (key) => key;
-const element = (tag) => ({ children, accessibilityLabel, accessibilityState, "aria-selected": selected, testID }) => createElement(tag, {
-  "aria-label": accessibilityLabel, "aria-selected": selected ?? accessibilityState?.selected, "data-testid": testID,
+const element = (tag) => ({ children, accessibilityLabel, accessibilityState, "aria-selected": selected, "aria-checked": checked, testID }) => createElement(tag, {
+  "aria-label": accessibilityLabel, "aria-selected": selected ?? accessibilityState?.selected, "aria-checked": checked, "data-testid": testID,
 }, children);
 const cache = new QueryClient();
 cache.setQueryData(["assistants", "list"], { bots: [fixture] });
@@ -71,8 +71,11 @@ const stubs = {
       Content: element("div"),
     }),
     ScrollView: element("section"),
+    Markdown: element("article"),
     SettingsCard: element("section"),
-    SettingsSwitch: element("button"),
+    SettingsSection: ({ title, children }) => createElement("section", { "aria-label": title }, children),
+    SettingsRow: ({ label }) => createElement("span", {}, label),
+    SettingsSwitch: ({ label, value }) => createElement("button", { "aria-label": label, "aria-checked": value }),
     TextInput: element("input"),
     Icon: () => null,
     // The host's kit calls useSidebarItemFrame, which throws in a sidebar view or screen.
@@ -80,7 +83,7 @@ const stubs = {
     SidebarSeparator: () => { throw new Error("SidebarSeparator must render inside a sidebar item"); },
   },
   "react-native": { Platform: { OS: "web" }, useWindowDimensions: () => ({ width: 1440, height: 960 }),
-    View: element("div"), Text: element("span"), Image: element("img"), ActivityIndicator: element("span"),
+    View: element("div"), Text: element("span"), Image: element("img"), ActivityIndicator: element("span"), ScrollView: element("section"),
     Animated: { View: element("div"), Value: class { interpolate() { return "0deg"; } }, ValueXY: class {} },
     PanResponder: { create: () => ({ panHandlers: {} }) },
     Pressable: ({ onPress, ...props }) => {
@@ -434,6 +437,29 @@ test("Bot shortcuts use sidebar positions, the focused host, and the row's open 
 });
 
 
+test("a weekly task shows its selected days and saves its timezone without converting a legacy task", async () => {
+  const { Collection } = loadModule(resolve(import.meta.dirname, "../client/collection"));
+  const task = { id: "weekly", prompt: "List items", cron: "0 9 * * 1,5", timezone: "Asia/Shanghai", status: "active" };
+  const changes = [];
+  sidebarSettings = { value: task };
+  try {
+    const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client: cache }, createElement(Collection, {
+      theme, id: fixture.id, tab: "tasks", locale: "en-US", details: {},
+      data: { t: translator, change: async (input) => { changes.push(input.change); return {}; }, setError() {} },
+    })));
+    assert.match(markup, /scheduleContentGroup.*scheduleTimingGroup.*repeatWeekly.*aria-label="time".*weekday/);
+    assert.deepEqual([...markup.matchAll(/aria-checked="true"><span>([^<]+)/g)].map((match) => match[1]), ["Mon", "Fri"]);
+    assert.match(markup, /reviewTimezone.*Asia\/Shanghai.*eventExecutionGroup.*scheduleIndependent.*aria-label="save"/);
+    pressHandlers.get("save")();
+    await Promise.resolve();
+    assert.equal(sidebarSettings.value, null);
+    assert.deepEqual(changes, [{ action: "save", id: task.id, prompt: task.prompt, name: undefined,
+      cron: task.cron, timezone: task.timezone, agent: undefined }]);
+  } finally {
+    sidebarSettings = undefined;
+  }
+});
+
 test("wide desktop reveals settings on interaction and compact or touch clients keep settings visible", () => {
   const settings = "Ally · settings";
   renderSidebar();
@@ -510,6 +536,37 @@ test("settings expose eight avatar presets and highlight the selected one", () =
   }
   assert.equal(pressStyles.get("bean").borderColor, theme.colors.accent);
   assert.equal(pressStyles.get("square").borderColor, "transparent");
+});
+
+test("settings distinguish an offline host from a missing Bot and offer retry", async () => {
+  const { AssistantSettings } = loadModule(resolve(import.meta.dirname, "../client/settings"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+  const queryKey = ["assistants", fixture.id, "details", "remote"];
+  const render = (status) => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AssistantSettings, {
+    theme, id: fixture.id, hostId: "remote", currentHostId: "host", currentHostLabel: "Host",
+    hosts: [{ serverId: "remote", label: "Remote", status }], live: false, onClose() {},
+  })));
+  await assert.rejects(client.fetchQuery({ queryKey, queryFn: async () => { throw new Error("connection closed"); } }));
+  assert.match(render("offline"), /hostUnavailable.*aria-label="retry"/);
+  await assert.rejects(client.fetchQuery({ queryKey, queryFn: async () => { throw new Error("ASSISTANT_NOT_FOUND"); } }));
+  assert.match(render("online"), /stale.*aria-label="retry"/);
+});
+
+test("General shows the host scope before approvals, keeps memory separate and counts legacy context", () => {
+  const { BotPluginSettings } = loadModule(resolve(import.meta.dirname, "../client/approval-settings"));
+  const sdk = stubs["@getpaseo/plugin/client"];
+  sdk.useSettings = ({ id }) => ({ status: "ready", values: id === "approvals"
+    ? { approveSkillChanges: false, approveTaskChanges: true, approveMcpChanges: true, autoExtractMemories: false }
+    : { instructions: "Notes" } });
+  try {
+    const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
+      createElement(BotPluginSettings, { theme, layout: layouts, host: { id: "host" } })));
+    assert.match(markup, /5 \/ 4000/);
+    assert.match(markup, /approvalScope.*approveSkillChanges.*approveTaskChanges.*approveMcpChanges.*aria-label="memory".*autoExtractMemories" aria-checked="false"/);
+    assert.doesNotMatch(markup, /reviewConfirmed/);
+  } finally {
+    delete sdk.useSettings;
+  }
 });
 
 test("profile saves complete while their queries are still refreshing", async () => {
@@ -836,4 +893,41 @@ test("a Select placeholder stays in the trigger and never appears as an option",
     choices: [{ value: "", label: "Use provider default" }, mailbox],
   }));
   assert.match(defaults, /aria-label="Use provider default"/);
+});
+
+test("Hub review keeps the proposed target visible and only offers retry when refreshing fails", () => {
+  const { ReviewPanel } = loadModule(resolve(import.meta.dirname, "../client/review-panel"));
+  const calls = [];
+  const draft = { id: "bind", kind: "hub.binding", action: "bind", botName: "Ally", originAgentId: "chat",
+    trigger: { triggerRef: "4faf6008-378e-49b4-a14e-e6020f28c76f", name: "Release", event: "webhook.received",
+      target: "build-host", status: "available", organizationSlug: "team", provider: "codex", model: "example", mode: "default" } };
+  const render = (failed) => renderToStaticMarkup(createElement(ReviewPanel, {
+    draft, theme, t: translator, cardWidth: 330, error: failed ? "offline" : "", changed: failed,
+    selectedTasks: [], disabled: failed, onResolve: (op) => calls.push(op),
+    onRetry: failed ? () => calls.push("retry") : undefined,
+  }));
+  const pending = render(false);
+  assert.match(pending, /hubExecutionHost.*build-host/);
+  assert.match(pending, /aria-label="hubBind"/);
+  assert.match(pending, /aria-label="reviewDiscard"/);
+  pressHandlers.get("hubBind")();
+  pressHandlers.get("reviewDiscard")();
+  const failed = render(true);
+  for (const text of ["team", "build-host", "webhook.received", "codex / example", "default", "Ally", "reviewRecheck", "offline"]) {
+    assert.ok(failed.includes(text));
+  }
+  assert.match(failed, /aria-label="retry"/);
+  assert.doesNotMatch(failed, /aria-label="(hubBind|reviewDiscard)"/);
+  pressHandlers.get("retry")();
+  assert.deepEqual(calls, ["confirm", "discard", "retry"]);
+});
+
+test("a successful Hub run identifies the outcome and start time alongside the activity link", () => {
+  const { ScheduledResult } = loadModule(resolve(import.meta.dirname, "../client/schedule-result"));
+  const startedAt = "2026-04-21T12:00:00Z";
+  const markup = renderToStaticMarkup(createElement(ScheduledResult, { theme, layout: layouts, item: { data: {
+    state: "completed", name: "Release", text: "All checks passed", hubUrl: "https://example.org/activity", startedAt,
+  } } }));
+  assert.match(markup, /Release.*scheduleRunSucceeded.*All checks passed.*aria-label="hubRunLink"/);
+  assert.ok(markup.includes(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt))));
 });

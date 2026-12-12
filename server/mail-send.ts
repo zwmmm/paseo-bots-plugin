@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { mailRecipients, type MailDelivery, type MailSendAction, type MailSnapshot, type MailReviewAction } from "../shared/mail.ts";
 import { GraphError, graphRequest, graphRoot } from "./mail-graph.ts";
 import { canSendMail, mailReviewExempt, type MailConnections, mailError, mailTransport } from "./mail-connections.ts";
-import { readJson, writeJson } from "./json-file.ts";
+import { createJsonStore } from "./json-file.ts";
 import { createKeyedSerialQueue, createSerialQueue } from "./serial-queue.ts";
 
 export type SendScope =
@@ -55,17 +55,9 @@ export function createMailSend(root: string, connections: MailConnections,
   active: (value: Pick<Delivery, "botId" | "scope" | "reviewAgentId">) => Promise<boolean>, signal: AbortSignal,
   defaultChanged: (value: DefaultSnapshot) => Promise<boolean> = async () => false) {
   const file = join(root, "mail", "delivery.json");
-  const write = createSerialQueue();
   const process = createSerialQueue();
   const publish = createKeyedSerialQueue<string>();
-  const read = () => readJson<State>(file, { actions: {}, deliveries: [] });
-  const mutate = <T>(change: (state: State) => T | undefined | Promise<T | undefined>) => write(async () => {
-    const state = await read();
-    const result = await change(state);
-    if (result === undefined) return;
-    await writeJson(file, state, { flush: true });
-    return result;
-  });
+  const { read, mutate } = createJsonStore<State>(file, () => ({ actions: {}, deliveries: [] }));
   const reviewAction = ({ chat: "sendChat", schedule: "sendSchedule", event: "sendEvent" } as const) satisfies Record<SendScope["kind"], MailReviewAction>;
   async function account(botId: string, id: string) {
     const connection = await connections.require(botId, id, "send");

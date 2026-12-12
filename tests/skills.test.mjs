@@ -18,16 +18,18 @@ test("imports resources into one workspace and hides disabled skills from discov
   const { createSkills } = await import("../server/skills.ts");
   const first = createSkills(join(root, "first", "workspace"));
   const second = createSkills(join(root, "second", "workspace"));
-  assert.equal((await first.import(source))[0].id, "weekly");
+  const importWeekly = () => first.commitManagement({ action: "import", source }, "user");
+  await importWeekly();
+  assert.equal((await first.list())[0].id, "weekly");
   assert.equal(await readFile(join(root, "first/workspace/.agents/skills/weekly/template.md"), "utf8"), "# Report");
   await assert.rejects(readFile(join(root, "first/workspace/.agents/skills/weekly/.git/config")), { code: "ENOENT" });
   await assert.rejects(readFile(join(root, "first/workspace/.agents/skills/weekly/nested/.GIT/config")), { code: "ENOENT" });
-  await assert.rejects(first.import(source), /SKILL_EXISTS/);
-  await first.toggle("weekly", false);
+  await assert.rejects(importWeekly(), /SKILL_EXISTS/);
+  await first.commitManagement({ action: "toggle", id: "weekly", enabled: false }, "user");
   assert.equal((await first.list())[0].enabled, false);
   await assert.rejects(readFile(join(root, "first/workspace/.agents/skills/weekly/SKILL.md")), /ENOENT/);
   assert.deepEqual(await second.list(), []);
-  await first.toggle("weekly", true);
+  await first.commitManagement({ action: "toggle", id: "weekly", enabled: true }, "user");
   assert.equal((await first.list())[0].enabled, true);
 });
 
@@ -97,15 +99,15 @@ test("Bot edits can be restored and cannot overwrite a user-created Skill", asyn
   t.after(() => rm(root, { recursive: true, force: true }));
   const { createSkills } = await import("../server/skills.ts");
   const skills = createSkills(join(root, "workspace"));
-  await skills.write({ id: "me", description: "User", body: "Original" }, "user", true);
-  await assert.rejects(skills.write({ id: "me", description: "Changed", body: "Agent edit" }, "bot", false), /SKILL_USER_OWNED/);
-  await skills.write({ id: "bot", description: "Bot", body: "First" }, "bot", true);
-  await skills.write({ id: "bot", description: "Revision", body: "Second" }, "bot", false);
+  await skills.commitWrite({ id: "me", description: "User", body: "Original" }, "user", true);
+  await assert.rejects(skills.commitWrite({ id: "me", description: "Changed", body: "Agent edit" }, "bot", false), /SKILL_USER_OWNED/);
+  await skills.commitWrite({ id: "bot", description: "Bot", body: "First" }, "bot", true);
+  await skills.commitWrite({ id: "bot", description: "Revision", body: "Second" }, "bot", false);
   assert.equal((await skills.list()).find((item) => item.id === "bot").canRestore, true);
   const { preview } = await skills.inspectSkillChange({ action: "restore", id: "bot" }, "Review Bot");
   assert.match(preview.currentContent, /^---\n[^]*description: Revision[^]*\n---\n\nSecond\n$/);
   assert.match(preview.restoredContent, /^---\n[^]*description: Bot[^]*\n---\n\nFirst\n$/);
-  await skills.restore("bot", "user");
+  await skills.commitManagement({ action: "restore", id: "bot" }, "user");
   assert.equal((await skills.list()).find((item) => item.id === "bot").body, "First");
 });
 
@@ -115,7 +117,7 @@ test("one assistant cannot import a private Skill from another assistant's direc
   const { createSkills } = await import("../server/skills.ts");
   const privateRoot = join(root, "bots");
   const other = join(privateRoot, "other", "workspace");
-  await createSkills(other, privateRoot).write({ id: "other", description: "Private", body: "Private" }, "bot", true);
+  await createSkills(other, privateRoot).commitWrite({ id: "other", description: "Private", body: "Private" }, "bot", true);
   const skills = createSkills(join(privateRoot, "mine", "workspace"), privateRoot);
   await assert.rejects(skills.preview(join(other, ".agents", "skills", "other")), /INVALID_SKILL_SOURCE/);
   assert.deepEqual(await skills.list(), []);
