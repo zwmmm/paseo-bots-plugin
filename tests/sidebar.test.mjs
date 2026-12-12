@@ -260,6 +260,37 @@ test("shows running, then unread completion, then no badge after viewing", () =>
   }
 });
 
+test("running Bots look around unless motion is reduced or a review needs attention", () => {
+  const key = ["assistants", "list"];
+  const { Animated } = stubs["react-native"];
+  const original = Animated.View;
+  const matchMedia = globalThis.matchMedia;
+  let gaze;
+  Animated.View = (props) => {
+    for (const transform of props.style?.transform ?? []) {
+      if (transform.translateX) gaze = transform.translateX;
+    }
+    return original(props);
+  };
+  try {
+    cache.setQueryData(key, { bots: [{ ...fixture, agentId: opened.id }] });
+    agentStatus = "running";
+    assert.match(renderSidebar(), /paseo-bot-status-running-ring/);
+    assert.ok(gaze);
+    gaze = undefined;
+    renderSidebar({ reviewScopes: new Map([[opened.id, { draftIds: ["approval"] }]]) });
+    assert.equal(gaze, undefined);
+    globalThis.matchMedia = (query) => ({ matches: query === "(prefers-reduced-motion: reduce)" });
+    assert.match(renderSidebar(), /paseo-bot-status-running-ring/);
+    assert.equal(gaze, undefined);
+  } finally {
+    Animated.View = original;
+    globalThis.matchMedia = matchMedia;
+    agentStatus = null;
+    cache.setQueryData(key, { bots: [fixture] });
+  }
+});
+
 test("a mobile Bot with a review waiting shows the pending light until the last draft is resolved", () => {
   const key = ["assistants", "list"];
   try {

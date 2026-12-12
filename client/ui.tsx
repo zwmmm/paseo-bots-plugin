@@ -96,7 +96,9 @@ const portraitGeometry: Record<Bot["portrait"], PortraitGeometry> = {
     eyes: { x: .47, top: .46, width: .19, rightWidth: .23, height: .12 } },
 };
 
-export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "color">; size?: number }) {
+export function Portrait({ bot, size = 36, reading, greeting }: {
+  bot: Pick<Bot, "portrait" | "color">; size?: number; reading?: Animated.Value; greeting?: Animated.Value;
+}) {
   const { color, portrait } = bot;
   const eyeColor = luminance(color) > 0.18 ? "#15231D" : "#FFFAF3";
   const { body, eyes } = portraitGeometry[portrait];
@@ -104,19 +106,36 @@ export function Portrait({ bot, size = 36 }: { bot: Pick<Bot, "portrait" | "colo
   const rightEye = Math.max(2, size * (eyes.rightWidth ?? eyes.width));
   const eyeGap = size * .09;
   const eyeStyle = { height: Math.max(2, size * eyes.height), borderRadius: 999, backgroundColor: eyeColor };
+  const Layer = reading || greeting ? Animated.View : View;
+  const gaze = [0, 5, 17, 22, 28, 33, 44, 49, 61, 66, 72, 77, 87, 92, 100];
+  const nod = [0, 40, 75, 100];
   return (
-    <Avatar accessible={false} size={size}>
-      <View style={{ position: "absolute", top: size * body.top, left: size * (1 - body.width) / 2,
-        width: size * body.width, height: size * body.height, borderRadius: size * body.radius,
-        borderBottomLeftRadius: size * (body.bottomRadius ?? body.radius),
-        borderBottomRightRadius: size * (body.bottomRadius ?? body.radius),
-        backgroundColor: color, transform: body.rotation ? [{ rotate: body.rotation }] : undefined }} />
-      <View style={{ position: "absolute", top: size * eyes.top, left: size * eyes.x - (leftEye + eyeGap + rightEye) / 2,
-        flexDirection: "row", gap: eyeGap }}>
-        <View style={{ ...eyeStyle, width: leftEye }} />
-        <View style={{ ...eyeStyle, width: rightEye }} />
-      </View>
-    </Avatar>
+    <Layer style={{ transform: reading || greeting ? [
+      { translateY: reading?.interpolate({
+        inputRange: [0, 6, 19, 25, 31, 44, 50, 56, 69, 75, 81, 94, 100],
+        outputRange: [0, -.25, -1.75, -2, -1.75, -.25, 0, -.25, -1.75, -2, -1.75, -.25, 0],
+      }) ?? 0 },
+      { translateY: greeting?.interpolate({ inputRange: nod, outputRange: [0, 1.5, -.5, 0] }) ?? 0 },
+      { scaleX: greeting?.interpolate({ inputRange: nod, outputRange: [1, 1.04, 1, 1] }) ?? 1 },
+      { scaleY: greeting?.interpolate({ inputRange: nod, outputRange: [1, .92, 1, 1] }) ?? 1 },
+    ] : undefined }}>
+      <Avatar accessible={false} size={size}>
+        <View style={{ position: "absolute", top: size * body.top, left: size * (1 - body.width) / 2,
+          width: size * body.width, height: size * body.height, borderRadius: size * body.radius,
+          borderBottomLeftRadius: size * (body.bottomRadius ?? body.radius),
+          borderBottomRightRadius: size * (body.bottomRadius ?? body.radius),
+          backgroundColor: color, transform: body.rotation ? [{ rotate: body.rotation }] : undefined }} />
+        <Layer style={{ position: "absolute", top: size * eyes.top, left: size * eyes.x - (leftEye + eyeGap + rightEye) / 2,
+          flexDirection: "row", gap: eyeGap, transform: reading || greeting ? [
+            { translateX: reading?.interpolate({ inputRange: gaze, outputRange: [0, -2, -2, 0, 0, 1.5, 1.5, -2, -2, -.5, -.5, 1, 1, 0, 0] }) ?? 0 },
+            { translateY: reading?.interpolate({ inputRange: [0, 5, 44, 49, 100], outputRange: [0, -1.75, -1.75, 0, 0] }) ?? 0 },
+            { scaleY: greeting?.interpolate({ inputRange: [0, 20, 42, 52, 74, 100], outputRange: [1, 1, .2, .2, 1, 1] }) ?? 1 },
+          ] : undefined }}>
+          <View style={{ ...eyeStyle, width: leftEye }} />
+          <View style={{ ...eyeStyle, width: rightEye }} />
+        </Layer>
+      </Avatar>
+    </Layer>
   );
 }
 
