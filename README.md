@@ -10,7 +10,7 @@ Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferenc
 
 [Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
 
-[**▶ Watch the 26-second video**](assets/promo/en/paseo-bots.mp4)
+[**▶ Watch the 26-second video**](https://cdn.jsdelivr.net/gh/zwmmm/paseo-bots-plugin@d8d349d1f37bd76676c53d8258834f5a148e7a7a/assets/promo/en/paseo-bots.mp4) · [Download MP4](assets/promo/en/paseo-bots.mp4?raw=true)
 
 <table>
   <tr>
