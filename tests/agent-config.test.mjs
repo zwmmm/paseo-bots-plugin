@@ -111,6 +111,19 @@ test("saved Bot config validates explicit settings and schedule defaults exclude
   await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, model: "removed" }), /BOT_MODEL_UNAVAILABLE/);
   await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, provider: "removed" }), /BOT_PROVIDER_UNAVAILABLE/);
   await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, thinkingOptionId: "removed" }), /BOT_THINKING_UNAVAILABLE/);
+  await assert.rejects(resolveBotConfig(providers, "/workspace", { ...saved, modeId: "removed" }), /BOT_MODE_UNAVAILABLE/);
+  await assert.rejects(
+    resolveBotConfig({ ...providers, listModes: async () => ({ modes: [] }) }, "/workspace", saved),
+    /BOT_MODE_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    resolveBotConfig({ ...providers, listModes: async () => ({ error: "catalog down" }) }, "/workspace", saved, false),
+    /BOT_MODE_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    resolveBotConfig({ ...providers, listModes: async () => ({ error: "catalog down" }) }, "/workspace", saved, true),
+    /BOT_AGENT_UNAVAILABLE/,
+  );
 });
 
 test("provider-only drafts query provider controls with the host's default model", async () => {

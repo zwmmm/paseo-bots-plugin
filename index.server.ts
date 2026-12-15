@@ -766,7 +766,7 @@ export default function contribute(server: PluginServerContext) {
     try {
       const handle = await workspace.agents.create({
         agentId, config, title: bot.name,
-        metadata: { [BOT_METADATA_KEY]: bot.id }, idempotencyKey: "personal-assistants:" + bot.id + ":" + (bot.agentId ?? "first"),
+        metadata: { [BOT_METADATA_KEY]: bot.id }, idempotencyKey: "personal-assistants:" + bot.id + ":" + agentId,
       });
       if (bot.agentId && bot.agentId !== handle.id) {
         const from = bot.agentId;

@@ -111,7 +111,14 @@ export async function resolveBotConfig(providers: BotCatalog, cwd: string, saved
   const model = await validateModel(providers, cwd, saved, true, retryCatalogErrors ? "BOT_AGENT_UNAVAILABLE" : undefined);
   const { modeId, thinkingOptionId, options } = saved;
   const config: PaseoAgentConfig = { provider: `${saved.provider}/${model!.id}` };
-  if (modeId) config.modeId = modeId;
+  if (modeId) {
+    if (providers.listModes) {
+      const { modes, error } = await providers.listModes(saved.provider, { cwd });
+      if (error) throw new Error(retryCatalogErrors ? "BOT_AGENT_UNAVAILABLE" : "BOT_MODE_UNAVAILABLE");
+      if (!modes?.some((item) => item.id === modeId)) throw new Error("BOT_MODE_UNAVAILABLE");
+    }
+    config.modeId = modeId;
+  }
   if (thinkingOptionId) config.thinkingOptionId = thinkingOptionId;
   if (options && Object.keys(options).length) {
     const result = await providers.listControls({ provider: config.provider, cwd, modeId, thinkingOptionId, providerOptions: options });

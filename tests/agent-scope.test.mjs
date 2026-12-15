@@ -1364,4 +1364,81 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       assert.ok(!untrusted.tools.some(({ name }) => name === "bot_mcp"));
     }
   });
+
+  await t.test("retrying open after a failed chat creation uses a fresh idempotency key and validates saved mode", async () => {
+    const { bot } = await rpc({ op: "create", profile: { name: "Retryable bot" } }, { paseo });
+    const store = createStore(join(root, ".."), false);
+    const botCwd = store.workspace(bot.id);
+
+    const seenKeys = new Map();
+    const keys = [];
+    let attempts = 0;
+    const retryWorkspace = {
+      id: "wks-retry",
+      agents: {
+        async create(input) {
+          attempts++;
+          keys.push(input.idempotencyKey);
+          const fingerprint = JSON.stringify({ agentId: input.agentId, config: input.config });
+          const previous = seenKeys.get(input.idempotencyKey);
+          if (previous !== undefined && previous !== fingerprint) {
+            throw new Error("agent_request_key_conflict");
+          }
+          seenKeys.set(input.idempotencyKey, fingerprint);
+          if (attempts === 1) throw new Error("Simulated creation failure");
+          return { id: input.agentId, address: { serverId: "self" } };
+        },
+      },
+    };
+    const retryPaseo = {
+      ...paseo,
+      providers: {
+        ...paseo.providers,
+        listModes: async () => ({ modes: [] }),
+      },
+      workspaces: {
+        ...paseo.workspaces,
+        list: async () => ({ entries: [{ id: retryWorkspace.id, background: true, title: "Bot", projectRootPath: root, workspaceDirectory: botCwd }] }),
+        ref: () => ({
+          ...retryWorkspace,
+          refresh: async () => ({ id: retryWorkspace.id, background: true, title: "Bot", projectRootPath: root, workspaceDirectory: botCwd }),
+        }),
+        create: async () => retryWorkspace,
+      },
+      agents: {
+        ...paseo.agents,
+        list: async () => ({ entries: [] }),
+        ref: (id) => ({
+          ...paseo.agents.ref(id),
+          refresh: async () => ({
+            agent: {
+              id,
+              cwd: botCwd,
+              workspaceId: retryWorkspace.id,
+              background: false,
+              parentAgentId: null,
+              metadata: { "personal-assistants.bot-id": bot.id },
+            },
+          }),
+        }),
+      },
+    };
+
+    // Unsupported saved mode fails cleanly with BOT_MODE_UNAVAILABLE before calling create().
+    await store.update(bot.id, { agentConfig: { provider: "codex", model: "model", modeId: "default" } });
+    const invalidMode = await rpc({ op: "open", id: bot.id }, { paseo: retryPaseo });
+    assert.equal(invalidMode.error, "BOT_MODE_UNAVAILABLE");
+    assert.equal(attempts, 0);
+
+    // Clearing the invalid mode lets open proceed; a transient creation failure does not poison retries.
+    await store.update(bot.id, { agentConfig: { provider: "codex", model: "model" } });
+    const first = await rpc({ op: "open", id: bot.id }, { paseo: retryPaseo });
+    assert.equal(first.error, "OPERATION_FAILED");
+    const second = await rpc({ op: "open", id: bot.id }, { paseo: retryPaseo });
+    assert.equal(second.error, undefined);
+    assert.ok(second.agent?.id);
+    assert.equal(keys.length, 2);
+    assert.notEqual(keys[0], keys[1]);
+    assert.equal((await store.get(bot.id)).agentId, second.agent.id);
+  });
 });
