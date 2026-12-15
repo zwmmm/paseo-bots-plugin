@@ -668,6 +668,7 @@ export default function contribute(server: PluginServerContext) {
     const eligible = (agent: ListedAgent) => {
       if (agent.id === bot.agentId || agent.cwd !== cwd || !foregroundDelegationSource(agent)) return false;
       if (purpose === "sidebar" && agent.metadata?.[DELEGATION_BOT_KEY] === bot.id) return true;
+      if (agent.status === "error") return false;
       if (strictChat && (hasDelegationMarkers(agent) || !isVerifiedSecondaryChat(bot, agent))) return false;
       return isBotMember(store, bot, agent);
     };
@@ -703,6 +704,23 @@ export default function contribute(server: PluginServerContext) {
     }
   }
 
+  async function recoverCreatedBotChat(paseo: Paseo, bot: Assistant, cwd: string) {
+    const store = await ready;
+    const pending = await store.readChatCreation(bot.id);
+    if (!pending) return;
+    const handle = paseo.agents.ref(pending.agentId);
+    const agent = pending.agentId !== bot.agentId ? (await handle.refresh())?.agent : undefined;
+    if (agent?.id === pending.agentId && agent.workspaceId === pending.workspaceId &&
+        agent.status !== "error" && agent.metadata?.[BOT_METADATA_KEY] === bot.id && foregroundDelegationSource(agent) &&
+        !hasDelegationMarkers(agent) && isBotMember(store, bot, agent)) {
+      const workspace = await paseo.workspaces.ref(pending.workspaceId).refresh();
+      if (workspace?.id === pending.workspaceId && isBotWorkspace(workspace, cwd, join(await dataPath, "bots"))) {
+        return { handle, workspaceId: pending.workspaceId };
+      }
+    }
+    await store.clearChatCreation(bot.id);
+  }
+
   async function open(paseo: Paseo, bot: Assistant, purpose: "sidebar" | "main" = "main") {
     const store = await ready;
     const { cwd, existing, state, legacy, reusable, shared } = await chatState(paseo, bot);
@@ -719,14 +737,15 @@ export default function contribute(server: PluginServerContext) {
     if (legacy && !legacy.archivedAt && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
       throw new Error("ASSISTANT_BUSY");
     }
-    if (!legacy || legacy.archivedAt) {
+    let created = await recoverCreatedBotChat(paseo, bot, cwd);
+    if (!created && (!legacy || legacy.archivedAt)) {
       const successor = await reuseBotChat(paseo, bot, cwd, purpose);
       if (successor) {
         if (bot.agentId) await clearReviewDrafts([bot.agentId]);
         return successor;
       }
     }
-    if (existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
+    if (!created && existing && legacy?.persistence && legacy.workspaceId && !legacy.archivedAt) {
       const workspace = await ensureBotWorkspace(paseo, cwd);
       const original = legacy.workspaceId;
       const persistence = legacy.persistence;
@@ -746,37 +765,43 @@ export default function contribute(server: PluginServerContext) {
       return existing;
     }
 
-    await mkdir(cwd, { recursive: true, mode: 0o700 });
-    let previous = state;
-    if (!previous) {
-      for (const previousId of bot.history) {
-        const historyState = (await paseo.agents.ref(previousId).refresh())?.agent;
-        if (historyState) {
-          previous = historyState;
-          break;
-        }
-      }
-    }
-    const config = bot.agentConfig
-      ? await resolveAgentSelection(paseo, cwd, bot.agentConfig)
-      : await selectAgentConfig(paseo.providers, cwd, bot.agentConfig === null ? null : preferredAgentConfig(previous));
-    const workspace = shared ?? await ensureBotWorkspace(paseo, cwd);
-    const agentId = randomUUID();
-    openingBots.set(bot.id, agentId);
     try {
-      const handle = await workspace.agents.create({
-        agentId, config, title: bot.name,
-        metadata: { [BOT_METADATA_KEY]: bot.id }, idempotencyKey: "personal-assistants:" + bot.id + ":" + agentId,
-      });
+      if (!created) {
+        await mkdir(cwd, { recursive: true, mode: 0o700 });
+        let previous = state;
+        if (!previous) {
+          for (const previousId of bot.history) {
+            const historyState = (await paseo.agents.ref(previousId).refresh())?.agent;
+            if (historyState) {
+              previous = historyState;
+              break;
+            }
+          }
+        }
+        const config = bot.agentConfig
+          ? await resolveAgentSelection(paseo, cwd, bot.agentConfig)
+          : await selectAgentConfig(paseo.providers, cwd, bot.agentConfig === null ? null : preferredAgentConfig(previous));
+        const workspace = shared ?? await ensureBotWorkspace(paseo, cwd);
+        const agentId = randomUUID();
+        await store.saveChatCreation(bot.id, { agentId, workspaceId: workspace.id });
+        openingBots.set(bot.id, agentId);
+        const handle = await workspace.agents.create({
+          agentId, config, title: bot.name,
+          metadata: { [BOT_METADATA_KEY]: bot.id }, idempotencyKey: "personal-assistants:" + bot.id + ":" + agentId,
+        });
+        if (handle.id !== agentId) throw new Error("AGENT_NOT_FOUND");
+        created = { handle, workspaceId: workspace.id };
+      }
+      const { handle, workspaceId } = created;
+      const bind = async () => { await store.bind(bot.id, handle.id, true, workspaceId); };
       if (bot.agentId && bot.agentId !== handle.id) {
         const from = bot.agentId;
-        await withLocalDaemon((client) => moveTasks(client, from, handle.id, async () => {
-          await store.bind(bot.id, handle.id, true, workspace.id);
-          await clearReviewDrafts([from]);
-        }));
+        await withLocalDaemon((client) => moveTasks(client, from, handle.id, bind));
+        await clearReviewDrafts([from]);
       } else {
-        await store.bind(bot.id, handle.id, true, workspace.id);
+        await bind();
       }
+      await store.clearChatCreation(bot.id).catch((error) => console.warn("Could not clear Bot chat creation:", error));
       if (existing && legacy?.workspaceId) {
         if (!legacy.archivedAt) await existing.archive();
         await archiveEmptyLegacyWorkspace(paseo, legacy.workspaceId, cwd);
@@ -1593,6 +1618,7 @@ export default function contribute(server: PluginServerContext) {
             await (await mailConnections).removeBot(bot.id);
             await mcpLaunchQueue(async () => {
               await store.remove(bot.id);
+              await store.clearChatCreation(bot.id).catch((error) => console.warn("Could not clear Bot chat creation:", error));
               mcpStdio.prune(bot.id, { revision: 0, servers: [] });
             });
             notify();
@@ -3036,7 +3062,7 @@ export default function contribute(server: PluginServerContext) {
         if (bot || agent.metadata[BOT_METADATA_KEY] || reviewScopes.has(agent.id)) await clearReviewDrafts([agent.id]);
         else await imports.clearAgent(agent.id);
         if (bot && (await paseo.agents.ref(agent.id).refresh())?.agent?.archivedAt) {
-          await reuseBotChat(paseo, bot, agent.cwd);
+          if (!await recoverCreatedBotChat(paseo, bot, agent.cwd)) await reuseBotChat(paseo, bot, agent.cwd);
         }
       });
     } else {

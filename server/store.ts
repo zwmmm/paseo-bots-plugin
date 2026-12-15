@@ -66,6 +66,7 @@ export function createStore(root: string, seedOnRead = true) {
     return bot;
   }
   const workspace = (id: string) => join(root, "bots", id, "workspace");
+  const chatCreation = (id: string) => join(root, "bots", id, "chat-creation.json");
   function mutate<T>(work: (bots: StoredAssistant[]) => Promise<T> | T) {
     return serialized(async () => {
       const bots = await read();
@@ -89,6 +90,10 @@ export function createStore(root: string, seedOnRead = true) {
       bot.privateMcp = config;
     }),
     workspace,
+    readChatCreation: (id: string) => readJson<{ agentId: string; workspaceId: string } | null>(chatCreation(id), null),
+    saveChatCreation: (id: string, attempt: { agentId: string; workspaceId: string }) =>
+      writeJson(chatCreation(id), attempt, { flush: true }),
+    clearChatCreation: (id: string) => rm(chatCreation(id), { force: true }),
     create: (
       profile: Pick<Profile, "name"> & Partial<Profile> & { memoryEnabled?: boolean },
       { prepare, signal }: { prepare?: (workspace: string) => Promise<void>; signal?: AbortSignal } = {},

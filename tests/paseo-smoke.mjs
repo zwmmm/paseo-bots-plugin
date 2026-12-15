@@ -181,6 +181,34 @@ async function smokePrivateChatSuccession(paseo) {
   assert.ok(![main.id, first.id, second.id, unverified.id].includes(fresh), "strict chat must not promote an unverified tab");
   assert.equal(await openChat(), fresh);
   console.log("PASS 私有 MCP 接任已验证会话，失效引用恢复时迁移暂停任务，未验证会话不能接任");
+
+  const oldChat = paseo.agents.ref(fresh);
+  const { agent: freshState } = await oldChat.refresh();
+  const { config: { agentProfiles = [] } } = await paseo.config.get();
+  const profile = {
+    id: randomUUID(), name: tag + " retry", provider: freshState.provider, model: freshState.model,
+  };
+  const setProfiles = (...extra) => paseo.config.patch({ agentProfiles: [...agentProfiles, ...extra] });
+  try {
+    await setProfiles(profile);
+    await rpc({ op: "update", id: bot.id, profile: { agentConfig: { profileId: profile.id } } });
+    await oldChat.archive();
+    await setProfiles({ ...profile, modeId: "removed-demo-mode" });
+    assert.equal((await call({ op: "open", id: bot.id })).error, "BOT_MODE_UNAVAILABLE");
+    assert.equal(await mainChatId(bot.id), fresh);
+    await rpc({ op: "update", id: bot.id, profile: { agentConfig: { provider: profile.provider, model: profile.model } } });
+    const [retry, concurrent] = await Promise.all([openChat(), openChat()]);
+    assert.ok(![fresh, unverified.id].includes(retry));
+    assert.equal(concurrent, retry);
+    assert.equal(await openChat(), retry);
+    const { entries } = await paseo.agents.list({ includeBackground: true, page: { limit: 100 } });
+    const active = entries.map(({ agent }) => agent).filter((agent) =>
+      agent.workspaceId === freshState.workspaceId && !agent.archivedAt && !agent.background);
+    assert.deepEqual(active.map(({ id }) => id).sort(), [retry, unverified.id].sort());
+  } finally {
+    await setProfiles();
+  }
+  console.log("PASS A stale Profile mode blocks replacement after archive, then changing the configuration allows exactly one new main chat");
 }
 
 async function smokeBasics() {
