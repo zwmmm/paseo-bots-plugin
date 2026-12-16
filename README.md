@@ -8,7 +8,9 @@
 
 Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferences, reuse private Skills, handle email, and set up automation. Delegate work from another chat to a Bot with the right role.
 
-[Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
+[Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Meetings and Teams](#meetings-and-teams) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
+
+**Friday launch check · 31-second demo** — Follow a live meeting, review timestamped notes, then ask a Team to check the launch page and summarize its findings. [English MP4](docs/assets/Friday-Launch-en.mp4?raw=true) · [Simplified Chinese MP4](docs/assets/Friday-Launch-zh-CN.mp4?raw=true)
 
 [**▶ Watch the 26-second video**](https://cdn.jsdelivr.net/gh/zwmmm/paseo-bots-plugin@d8d349d1f37bd76676c53d8258834f5a148e7a7a/assets/promo/en/paseo-bots.mp4) · [Download MP4](assets/promo/en/paseo-bots.mp4?raw=true)
 
@@ -49,6 +51,18 @@ Read https://raw.githubusercontent.com/zwmmm/paseo-bots-plugin/main/docs/agent-g
 Try one task with Ally, such as summarizing an inbox or preparing a weekly report. Create a separate Bot from the sidebar if you want to give it a dedicated role.
 
 If Ally lacks tools for chat-based setup or delegation, enable **Inject Paseo tools into agents** in the host's **Tools & prompts** settings. The [Agent guide](docs/agent-guide.md) covers setup, permissions, and 40 feature prompts.
+
+## Meetings and Teams
+
+**Take meeting notes.** On the Mac running your Paseo host, install Minutes and connect its CLI under **Settings → Plugins → Paseo Bots → Connect apps → Minutes**. In a Bot chat, ask “Start an in-person meeting in listen mode.” Choose the recognition and output languages, then confirm recording. Follow the live transcript as you talk. After you end the meeting, the Bot posts timestamped notes in the same chat as an HTML card, with a text fallback on older hosts.
+
+**Assign the follow-up.** In the sidebar’s Bot section, choose **+ → New Team**, select at least two Bots on the same host, and give the Team instructions. Open the Team chat and share the relevant action items and materials yourself. The Team does not automatically receive the meeting transcript or tasks.
+
+For example, share a screenshot of the launch page with a Team that includes Bots named Review and Design, then send this request.
+
+> Review, check the wording on the launch page. Design, check the colors. Once both reviews are in, summarize any changes we need before Friday’s launch.
+
+Each Bot’s reply appears in the Team discussion. Select a member’s name to inspect its session, or read the Team’s combined summary in the main chat. See the Agent guide for [Minutes requirements](docs/agent-guide.md#minutes-meetings) and [Team setup and provider support](docs/agent-guide.md#teams-on-one-host).
 
 ## Email
 
