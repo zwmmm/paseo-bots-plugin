@@ -214,6 +214,8 @@ const translations = {
   teamMatch: ["Confirm members", null, "需确认成员"],
   teamContinue: ["Continue editing", null, "继续编辑"],
   teamDetails: ["View details", "상세 보기", "查看详情"],
+  teamShowMore: ["Show more", null, "展开"],
+  teamShowLess: ["Show less", null, "收起"],
   teamQuote: ["View quoted message", "인용 메시지 보기", "查看引用消息"],
   teamModel: ["Team model", "팀 모델", "团队模型"],
   teamModelHint: ["Applies to new Team chats. Members use their own settings.", "새 팀 대화에 적용됩니다. 멤버는 각자의 설정을 사용합니다.", "用于团队新会话，成员沿用各自的模型配置。"],

@@ -2,7 +2,7 @@ import { StarterSettings, type StarterTab } from "./starter-settings";
 import { BotAgentSettings, agentConfigSummary } from "./bot-agent-settings";
 import { Collection } from "./collection";
 import { AssistantSettings } from "./settings";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, View, Pressable, Platform, type PressableStateCallbackType, type TextInput } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation, useComposers, useHosts, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
@@ -43,6 +43,7 @@ import {
 } from "./ui";
 import { SelectPopup } from "./select-popup";
 import { Text } from "./rnr/text";
+import { teamMessagePreview } from "./team-message-preview";
 
 type Input = z.infer<typeof teamInput>;
 type TeamView = { theme: Theme; bots: Bot[] };
@@ -705,9 +706,62 @@ function DraftCard({ theme, host, agentId, item, navigate, bots }: RowProps & { 
     </>
   );
 }
-function TeamMessage({ post, quote, theme, bots, open }: TeamView & {
+const expandedTeamPosts = new Set<string>();
+
+function TeamMessageBody({ previewId, body, theme, background }: {
+  previewId: string; body: string; theme: Theme; background: string;
+}) {
+  const { t } = useTranslation(messages);
+  const { target, fontFamily, fontSize } = useUiMetrics();
+  const [expanded, setExpanded] = useState(() => expandedTeamPosts.has(previewId));
+  const [height, setHeight] = useState<number>();
+  const content = useRef<View>(null);
+  const web = Platform.OS === "web";
+  useLayoutEffect(() => {
+    if (!web) return;
+    const measured = (content.current as unknown as HTMLElement | null)?.getBoundingClientRect().height;
+    if (measured) setHeight(measured);
+  }, [web, body, fontFamily, fontSize]);
+  const { maxHeight, showToggle, showFade } = teamMessagePreview(height, expanded);
+  const gradient = `linear-gradient(180deg, transparent, ${background})`;
+  const toggleColor = readableMuted(theme.colors.accent, theme.colors.foreground, background);
+  return (
+    <>
+      <View style={maxHeight === undefined ? undefined : { maxHeight, overflow: web ? "hidden" : "scroll" }}>
+        <View ref={content} style={{ flexShrink: 0 }} onLayout={({ nativeEvent }) => {
+          if (nativeEvent.layout.height > 0) setHeight(nativeEvent.layout.height);
+        }}>
+          <Markdown>{body}</Markdown>
+        </View>
+        {showFade && <View pointerEvents="none" style={{
+          position: "absolute", bottom: 0, left: 0, right: 0, height: 48,
+          ...(web ? { backgroundImage: gradient } : { experimental_backgroundImage: gradient }),
+        }} />}
+      </View>
+      {showToggle && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => {
+            if (expanded) expandedTeamPosts.delete(previewId);
+            else expandedTeamPosts.add(previewId);
+            setExpanded(!expanded);
+          }}
+          style={{ alignSelf: "flex-start", minHeight: target, justifyContent: "center" }}
+        >
+          <ModalText theme={theme} size="caption" color={toggleColor}>
+            {t(expanded ? "teamShowLess" : "teamShowMore")}
+          </ModalText>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
+function TeamMessage({ post, quote, theme, bots, open, previewId }: TeamView & {
   post: Post | (Pick<Post, "id" | "at" | "author"> & { status: "teamWorking" | "teamStopped" | "teamComplete" | "teamReview" });
   quote?: Post;
+  previewId?: string;
   open?: () => void;
 }) {
   const { t, locale } = useTranslation(messages);
@@ -728,6 +782,7 @@ function TeamMessage({ post, quote, theme, bots, open }: TeamView & {
   const name = (f: Face) => f.name + (bots.filter((b) => b.name === f.name).length > 1 ? " · " + f.id.slice(0, 5) : "");
   const author = name(post.author);
   const { surface0, foreground, accent } = theme.colors;
+  const background = chatSurface(theme.colors);
   const dark = luminance(surface0) < 0.18;
   const quoteSize = Math.max(10, fontSize - (narrow ? 1 : 2));
   let body = "text" in post ? post.text : "";
@@ -787,7 +842,7 @@ function TeamMessage({ post, quote, theme, bots, open }: TeamView & {
             paddingVertical: narrow ? 10 : 12,
             borderRadius: 16,
             borderTopLeftRadius: 2,
-            backgroundColor: chatSurface(theme.colors),
+            backgroundColor: background,
           }}
         >
           {quote && (
@@ -837,7 +892,7 @@ function TeamMessage({ post, quote, theme, bots, open }: TeamView & {
               {post.status === "teamWorking" && <ActivityIndicator size="small" color={foreground} />}
               <ModalText theme={theme}>{t(post.status)}</ModalText>
             </View>
-          ) : <Markdown>{body}</Markdown>}
+          ) : previewId ? <TeamMessageBody key={previewId} {...{ previewId, body, theme, background }} /> : <Markdown>{body}</Markdown>}
         </View>
       </View>
     </View>
@@ -1047,7 +1102,8 @@ export function TeamRow(props: RowProps & { intro(team: Team): ReactNode }) {
   return (
     <>
       {post ? (
-        <TeamMessage {...{ theme, post, bots }} quote={result.data?.quote} open={() => open(post.agentId)} />
+        <TeamMessage {...{ theme, post, bots }} quote={result.data?.quote}
+          previewId={JSON.stringify([host.id, main, post.id])} open={() => open(post.agentId)} />
       ) : postId && !result.isLoading ? (
         <ModalText theme={theme}>{t("teamUnavailable")}</ModalText>
       ) : bubble && author && task ? (
