@@ -50,6 +50,8 @@ In a Chinese chat, check that the plugin supplies English delegation and mail to
 
 Paseo Bots checks an online linked host's plugin list before requesting its Bots. If Paseo Bots is absent or disabled, the host stays registered without appearing in the failed hosts list or delaying the initial creation of Ally. The plugin checks again after 10 minutes or when it sees the host reconnect. Errors from the plugin list or the Bot list still report the host as failed. To verify this, start two fresh isolated hosts, install Paseo Bots on only the primary host, and link the second host. Set `PASEO_HOME` to the primary host's temporary directory and run `node tests/paseo-smoke.mjs --missing-peer-plugin`.
 
+The Bot list keeps all Bots when a stored delegation note is invalid. The list response omits only the invalid note and leaves the saved configuration intact. Creating or updating a Bot continues to require any supplied delegation note to fit on one line and stay within 120 characters. Run `npm test` to verify the local and aggregated lists with mixed valid and invalid notes and confirm that listing preserves the configuration file.
+
 ### Teams on one host
 
 Teams and individual Bots share the **Bot** sidebar section (**个人助手** in Simplified Chinese).

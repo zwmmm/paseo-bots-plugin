@@ -34,7 +34,7 @@ import { createEventTasks, EVENT_RUN_KEY, type EventRun } from "./server/event-t
 import { startEventReceiver } from "./server/event-receiver";
 import { createEventWorker } from "./server/event-worker";
 import { readEventResultText, shortEventError } from "./server/event-results";
-import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit,
+import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit, delegationNote,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
   REVIEW_KIND, SCHEDULE_RESULT_KIND, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, eventTaskActions, type Bot, type HubBindingPreview, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskChange, type TaskPermissions } from "./shared/bots";
 import { listAgentOptions, preferredAgentConfig, resolveAgentSelection, selectAgentConfig, validateTaskAgent } from "./server/agent-config";
@@ -1528,9 +1528,15 @@ export default function contribute(server: PluginServerContext) {
       try {
         const store = await ready;
         if (input.op === "list") {
-          if (!input.local) return await aggregatedBots(paseo, input.knownHostIds);
-          const snapshot = await store.snapshot();
-          return { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null };
+          const snapshot = input.local ? await store.snapshot() : null;
+          const result = input.local
+            ? { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null }
+            : await aggregatedBots(paseo, input.knownHostIds);
+          return { ...result, bots: result.bots.map((bot) => {
+            if (bot.delegationNote === undefined || delegationNote.safeParse(bot.delegationNote).success) return bot;
+            const { delegationNote: _invalidNote, ...rest } = bot;
+            return rest;
+          }) };
         }
         if (input.op === "agent-options") {
           if (input.id) await store.get(input.id);

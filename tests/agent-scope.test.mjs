@@ -40,13 +40,17 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   let approvalReady = true;
   let sharedSettings = {};
   const handlers = new Map();
+  let assistantContract;
   const startPlugin = (hooks, handlers) => contribute({
     registerSettings: ({ id, schema }) => ({
       read: async () => id === "global-context" ? { status: "ready", values: schema.parse(sharedSettings) }
         : approvalReady ? { status: "ready", values: schema.parse(approvalValues) } : { status: "error" },
     }),
     addHook: (name, handler) => hooks.set(name, handler),
-    handle: ({ name }, handler) => handlers.set(name, handler),
+    handle: (contract, handler) => {
+      if (contract.name === "assistants") assistantContract = contract;
+      handlers.set(contract.name, handler);
+    },
   });
   t.after(startPlugin(hooks, handlers));
   const root = join(home, "plugin-data", "personal-assistants", "bots");
@@ -132,6 +136,38 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
   });
   await rpc({ op: "list" }, { paseo });
+  await t.test("lists all Bots and omits only invalid stored delegation notes", async (t) => {
+    const file = join(root, "..", "assistants.json");
+    const original = await readFile(file, "utf8");
+    t.after(() => writeFile(file, original));
+    const [primary] = JSON.parse(original);
+    const invalidNotes = ["a".repeat(121), "first\nsecond", 42];
+    const stored = [
+      { ...primary, delegationNote: "Check sources." },
+      ...invalidNotes.map((delegationNote, index) => ({
+        ...primary, id: randomUUID(), primary: false, name: "Fixture " + index, delegationNote,
+      })),
+    ];
+    const fixture = JSON.stringify(stored, null, 2);
+    await writeFile(file, fixture);
+
+    for (const local of [true, false]) {
+      const result = await rpc(assistantContract.input.parse({ op: "list", local }), { paseo });
+      const parsed = assistantContract.output.safeParse(result);
+      assert.ok(parsed.success, JSON.stringify(parsed.error?.issues));
+      const { bots } = parsed.data;
+      assert.deepEqual(bots.map(({ id }) => id), stored.map(({ id }) => id));
+      assert.equal(bots[0].delegationNote, "Check sources.");
+      for (const bot of bots.slice(1)) assert.equal(Object.hasOwn(bot, "delegationNote"), false);
+    }
+
+    for (const delegationNote of invalidNotes) {
+      const profile = { name: "Fixture save", delegationNote };
+      assert.equal(assistantContract.input.safeParse({ op: "create", profile }).success, false);
+      assert.equal(assistantContract.input.safeParse({ op: "update", id: primary.id, profile }).success, false);
+    }
+    assert.equal(await readFile(file, "utf8"), fixture);
+  });
   await t.test("deletes the built-in Bot with the standard RPC", async () => {
     const deletionPaseo = { ...paseo, agents: { ...paseo.agents, list: async () => ({ entries: [] }) } };
     assert.deepEqual(await rpc({ op: "delete", id: "primary" }, { paseo: deletionPaseo }), {});

@@ -40,7 +40,7 @@ export function scheduleAgentDefaults(config?: BotAgentConfig | null, override?:
   };
 }
 
-const delegationNote = z.string().trim().max(120).refine((value) => !/[\r\n]/.test(value));
+export const delegationNote = z.string().trim().max(120).refine((value) => !/[\r\n]/.test(value));
 export const profile = z.object({
   name, role: role.optional(), portrait: portrait.optional(), color: color.optional(), memoryEnabled: z.boolean().optional(),
   delegationNote: delegationNote.optional(), defaultMailboxId: z.uuid().nullable().optional(), agentConfig: botAgentConfig.nullable().optional(),
