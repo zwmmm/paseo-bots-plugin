@@ -21,7 +21,7 @@ const modes = { listen: "minutesListen", called: "minutesCalled", join: "minutes
 const hints = { listen: "minutesListenHint", called: "minutesCalledHint", join: "minutesJoinHint" } as const;
 const issues = {
   busy: "minutesBusy", disconnected: "minutesDisconnected", unsupported: "minutesUnsupported", model: "minutesModel",
-  permission: "minutesPermission", source: "minutesSource", binding: "minutesBinding", stale: "minutesStale",
+  source: "minutesSource", binding: "minutesBinding", stale: "minutesStale",
   interrupted: "minutesInterrupted", stop: "minutesStopFailed",
 } as const;
 function primaryTheme(theme: Theme): Theme {
@@ -256,7 +256,7 @@ function MeetingControls({ theme, meeting, busy, failed, send, onTranscript }: {
   const change = (recording || paused) && editing;
   const blocked = paused && Boolean(issue);
   const audio = t(meeting.environment === "online" ? "minutesMixedAudio" : "minutesMicOnly");
-  const status = t(paused || state === "checking" ? "minutesStopped" : lost ? "minutesRecordingUnknown" : "minutesRecording");
+  const status = t(paused ? "minutesStopped" : lost ? "minutesRecordingUnknown" : "minutesRecording");
   const copy = meetingOutputCopy(meeting.language.output, locale);
   const submit = (action: Control) => send({ ...action, version: meeting.version });
   const stop = () => { setEditing(false); submit({ action: "end" }); };
@@ -311,22 +311,27 @@ function MeetingControls({ theme, meeting, busy, failed, send, onTranscript }: {
     </View>
   </FormCard>;
 
+  const online = meeting.environment === "online";
+  const hint = issue === "permission"
+    ? t(online ? "minutesPermissionHint" : "minutesMicrophoneHint", { host: meeting.host })
+    : issue && t(online && beforeRecording && issue === "source" ? "minutesSourceHint" : issues[issue]);
+
   if (beforeRecording || state === "cancelled") {
-    const microphone = issue === "permission" && meeting.environment === "offline";
-    const source = meeting.environment === "online" && (issue === "source" || issue === "permission");
-    const title = state === "cancelled" ? t("minutesCancelled") : microphone ? t("minutesMicrophoneDenied")
-      : source ? t("minutesSystemUnavailable") : t("minutesUnavailable");
-    return <FormCard theme={theme} icon={state === "cancelled" ? "CircleCheck" : "CircleAlert"} title={title} testID="minutes-meeting">
-      <ModalText theme={theme} wrap>{state === "cancelled" ? t("minutesNoRecording") : meeting.host + " · " + t("minutesNotRecording") + demo}</ModalText>
-      {issue && <>
-        <ModalText theme={theme} wrap>{t(microphone ? "minutesMicrophoneHint" : source ? "minutesSystemHint" : issues[issue])}</ModalText>
-        <Muted theme={theme}>{[t(environments[meeting.environment]), t("minutesNamedMode", { mode: t(modes[meeting.mode]) }), device].join(" · ")}</Muted>
+    const permission = issue === "permission";
+    const title = state === "cancelled" ? "minutesCancelled"
+      : permission ? (online ? "minutesPermissionTitle" : "minutesMicrophoneDenied")
+      : issue === "source" ? "minutesSourceTitle" : "minutesUnavailable";
+    return <FormCard theme={theme} icon={state === "cancelled" ? "CircleCheck" : "CircleAlert"} title={t(title)} testID="minutes-meeting"
+      headingAction={beforeRecording && <Muted theme={theme}>{t("minutesNotRecording")}</Muted>}>
+      {state === "cancelled" ? <ModalText theme={theme} wrap>{t("minutesNoRecording")}</ModalText> : <>
+        {hint && <ModalText theme={theme} wrap>{hint}</ModalText>}
+        <Muted theme={theme}>{meeting.host} · {t(environments[meeting.environment])} · {t("minutesNamedMode", { mode: t(modes[meeting.mode]) })}{demo}</Muted>
       </>}
       {error}
       {state === "cancelled" ? <View style={footer}>
         <Button theme={primaryTheme(theme)} primary label={t("minutesChooseAgain")} onPress={() => submit({ action: "reset" })} />
       </View> : <View style={footer}>
-        {source && meeting.environment === "online" && <Button theme={theme} quiet label={t("minutesUseOffline")}
+        {online && (permission || issue === "source") && <Button theme={theme} quiet label={t("minutesUseOffline")}
           disabled={busy} onPress={() => { setEnvironment("offline"); setReselect(true); }} />}
         <Button theme={primaryTheme(theme)} primary label={t("minutesRecheck")} busy={busy} onPress={() => submit({ action: "recheck" })} />
       </View>}
@@ -348,9 +353,9 @@ function MeetingControls({ theme, meeting, busy, failed, send, onTranscript }: {
 
   if (state === "checking" || blocked) return <FormCard theme={theme} icon="AudioLines" testID="minutes-meeting"
     title={t(blocked ? "minutesCannotContinue" : "minutesChecking")}
-    headingAction={<Muted theme={theme}>{t("minutesStopped")}</Muted>}>
-    <Muted theme={theme}>{meeting.host} · {device}{demo}</Muted>
-    <ModalText theme={theme} wrap>{t(blocked && issue ? issues[issue] : "minutesCheckHint")}</ModalText>
+    headingAction={<Muted theme={theme}>{t(blocked || meeting.resuming ? "minutesStopped" : "minutesNotRecording")}</Muted>}>
+    <Muted theme={theme}>{meeting.host}{!blocked && " · " + device}{demo}</Muted>
+    <ModalText theme={theme} wrap>{blocked && hint ? hint : t("minutesCheckHint")}</ModalText>
     {error}
     <View style={footer}>
       {blocked && <Button theme={primaryTheme(theme)} primary label={t("minutesRecheck")} busy={busy} onPress={() => submit({ action: "resume" })} />}
@@ -368,7 +373,7 @@ function MeetingControls({ theme, meeting, busy, failed, send, onTranscript }: {
         {!lost && <Button theme={theme} quiet label={t("minutesChange")} disabled={busy}
           onPress={() => { setMode(meeting.mode); setEditing(true); }} />}
       </View>
-      <Muted theme={theme}>{meeting.host} · {audio}{recording ? " · " + t(meeting.recovered ? "minutesRestored" : "minutesTranscriptNormal") : ""}{demo}</Muted>
+      <Muted theme={theme}>{meeting.host} · {audio}{meeting.device && " · " + t("minutesNamedMicrophone", { device: meeting.device })}{recording ? " · " + t(meeting.recovered ? "minutesRestored" : "minutesTranscriptNormal") : ""}{demo}</Muted>
       <View style={wrapRow}>
         <Pressable accessibilityRole="link" onPress={onTranscript} hitSlop={4}>
           <ModalText theme={theme} color={theme.colors.accent}>{t("minutesViewLive")}</ModalText>

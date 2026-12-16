@@ -25,6 +25,7 @@ export const meetingRecap = z.object({
   pauses: z.array(z.object({ from: z.number(), to: z.number() })), gap: z.boolean(),
 });
 export const meetingSnapshot = z.object({
+  device: z.string().optional(), resuming: z.boolean().optional(),
   id: z.uuid(), version, name: z.string(), host: z.string(), environment: meetingEnvironment, mode: meetingMode,
   state: meetingState, remoteMissing: z.boolean().optional(), originalMissing: z.boolean().optional(), availableFrom: z.int().positive().optional(), language: minutesLanguage, recovered: z.boolean(), stopRetries: z.int().nonnegative(), issue: meetingIssue.optional(), simulated: z.boolean(), connected: z.boolean().optional(),
   canReconnect: z.boolean().optional(), published: z.boolean().optional(), gaps, gap: z.boolean(), elapsedMs: z.number(), listener: z.enum(["starting", "listening", "interrupted", "finished"]).optional(), recap: meetingRecap.optional(),

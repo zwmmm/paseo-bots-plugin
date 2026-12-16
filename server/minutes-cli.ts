@@ -242,6 +242,7 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
         });
       }
       const segment: MeetingSegment = {
+        device: ready.device,
         async read() {
           await verify();
           const current = await route(online).catch(() => { throw new Error("source"); });

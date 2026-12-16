@@ -14,7 +14,7 @@ test("confirmation claims one host; stopping retains ownership until verified", 
     async start() {
       if (!ready) throw new Error("permission");
       attempts++;
-      return { async read() { return []; }, async stop() { return stoppable; } };
+      return { device: "USB microphone", async read() { return []; }, async stop() { return stoppable; } };
     },
   };
   const meetings = createMeetings(driver, { pollMs: 60_000 });
@@ -27,6 +27,7 @@ test("confirmation claims one host; stopping retains ownership until verified", 
     meetings.act(bob, other.id, { action: "start", version: other.version, environment: "offline", mode: "called" }),
   ]);
   assert.equal(live.state, "active");
+  assert.equal(live.device, "USB microphone");
   assert.equal(rejected.issue, "busy");
   assert.equal(attempts, 1);
   const duplicate = await meetings.act(alice, draft.id, { action: "start", version: draft.version, environment: "offline", mode: "join" });
@@ -42,6 +43,7 @@ test("confirmation claims one host; stopping retains ownership until verified", 
   const refused = await meetings.act(alice, draft.id, { action: "resume", version: paused.version });
   assert.equal(refused.state, "paused");
   assert.equal(refused.issue, "permission");
+  assert.equal(refused.device, undefined);
   ready = true;
   const resumed = await meetings.act(alice, draft.id, { action: "resume", version: refused.version });
   assert.equal(resumed.state, "active");
@@ -398,10 +400,16 @@ test("draft language snapshots survive default edits, retries, mode changes and 
   let denied = true;
   const starts = [];
   const rechecks = [];
+  const checks = [];
   const meetings = createMeetings({
     simulated: true,
-    async check(_environment, language) { rechecks.push(language); },
+    async check(_environment, language) {
+      rechecks.push(language);
+      checks.push(meetings.status(alice, first.id).state);
+    },
     async start(_environment, _id, language) {
+      const snapshot = meetings.status(alice, _id);
+      checks.push([snapshot.state, snapshot.resuming]);
       starts.push(language);
       if (denied) throw new Error("permission");
       return { async read() { return []; }, async stop() { return true; } };
@@ -444,6 +452,7 @@ test("draft language snapshots survive default edits, retries, mode changes and 
   await action("pause");
   await action("resume");
   assert.deepEqual(starts, [override, override, override]);
+  assert.deepEqual(checks, [["checking", false], "draft", ["checking", false], ["checking", true]]);
   await action("end");
   assert.equal(first.state, "done");
   const next = await agent.propose(paseo, alice.agentId);
@@ -487,6 +496,7 @@ test("native event pages reject absent identity, a changed status and historic s
   await put("controls.json", { freeze: true, startMs: 3200 });
   segment = await driver.start("online", randomUUID(), language);
   const tap = JSON.parse(await readFile(join(root, "recording.json"), "utf8"));
+  assert.equal(segment.device, "Fixture microphone");
   assert.deepEqual(tap.sources, ["Fixture microphone", "auto"]);
   assert.ok(Date.now() >= tap.readyAt);
   assert.equal(await segment.stop(), true);

@@ -9,6 +9,7 @@ import { meetingIssue, type MeetingAction, type MeetingNotes, type MeetingRecap,
 export type MeetingOwner = { agentId: string; botId: string; name: string; turnId?: string };
 export type TranscriptLine = { line: number; text: string; offsetMs: number; original?: string; native?: string };
 export type MeetingSegment = {
+  device?: string;
   read(): Promise<TranscriptLine[]>;
   incomplete?(): boolean;
   originalMissing?(): boolean;
@@ -87,7 +88,9 @@ export function createMeetings(driver: MeetingDriver, options: { pollMs?: number
   function visible(run: Run): MeetingSnapshot {
     if (run.lastRead !== undefined && !run.reading && Date.now() - run.lastRead > 75_000 &&
         (run.view.listener === "starting" || run.view.listener === "listening")) void finish(run, "interrupted");
-    return { ...run.view, availableFrom: run.log.failed ? run.log.availableFrom : undefined,
+    return { ...run.view, device: run.view.state === "active" ? run.segment?.device : undefined,
+      resuming: run.view.state === "checking" && run.pausedAt !== undefined,
+      availableFrom: run.log.failed ? run.log.availableFrom : undefined,
       canReconnect: !run.revoked && !run.expired && !run.reading && run.view.listener === "interrupted" &&
         (run.view.state === "active" || run.view.state === "paused" || (run.view.state === "done" && !!run.view.recap?.hasText)),
       elapsedMs: run.started === undefined ? 0 : (run.ended ?? run.pausedAt ?? Date.now()) - run.started };
