@@ -6,7 +6,7 @@ import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent, type ViewStyle } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
 import { DELEGATION_BOT_KEY } from "../shared/delegation";
-import { sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
+import { readSidebarValue, writeSidebarValue, sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
 import { botOrderKey, sortSidebarBots } from "./sidebar-order";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
 import { AssistantSettings } from "./settings";
@@ -14,6 +14,9 @@ import { ArchivedBots, ArchivedBotsButton } from "./archived-bots";
 import { useBotGridDrag } from "./bot-grid-drag";
 import { BotShortcutHandlers, readFocusedAgentKey, subscribeToAgentFocus, type ShortcutTarget } from "./bot-shortcuts";
 import { Button, ModalDismiss, ModalText, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
+
+const lastChats = new Map<string, string>();
+const chatKey = (hostId: string, workspaceId: string) => "personal-assistants:last-chat:" + JSON.stringify([hostId, workspaceId]);
 
 const BOT_COLUMN_GAP = 6;
 const BOT_DRAG_HOLD_MS = 250;
@@ -293,7 +296,7 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
   const { t } = data;
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
   const [focusedComposer] = useComposers({ focused: true });
-  const focusedAgentKey = useSyncExternalStore(subscribeToAgentFocus, readFocusedAgentKey, () => undefined);
+  const focusedAgentKey = useSyncExternalStore(subscribeToAgentFocus, () => readFocusedAgentKey(composerClient, host.id), () => undefined);
   const activeBotId = focusedComposer?.agent.metadata[TEAM] ?? focusedComposer?.agent.metadata[BOT_METADATA_KEY] ?? focusedComposer?.agent.metadata[DELEGATION_BOT_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
   const latestOpen = useRef(0);
@@ -389,7 +392,24 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     },
   });
 
-  function preferredChat(bot: Bot, main: AgentRef, waiting: string[] = []) {
+  useEffect(() => {
+    if (!focusedAgentKey && !focusedComposer) return;
+    for (const group of chats) {
+      if (group.key.startsWith("state:")) continue;
+      const focused = group.items.find(ref => focusedAgentKey
+        ? JSON.stringify([ref.hostId, ref.id]) === focusedAgentKey
+        : ref.hostId === host.id && composerClient?.composers?.({ agentId: ref.id })[0] === focusedComposer);
+      if (!focused) continue;
+      const key = chatKey(focused.hostId, group.key);
+      if (lastChats.get(key) !== focused.id) {
+        lastChats.set(key, focused.id);
+        void writeSidebarValue(key, focused.id).catch(() => {});
+      }
+      break;
+    }
+  }, [chats, composerClient, focusedAgentKey, focusedComposer, host.id]);
+
+  async function preferredChat(bot: Bot, main: AgentRef, waiting: string[] = []) {
     const workspace = chats.find(group => !group.key.startsWith("state:") &&
       group.items.some(ref => ref.hostId === main.hostId && ref.id === main.id));
     if (!workspace) return main;
@@ -397,10 +417,13 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     const tabs = local ? composerClient?.workspaceLayout?.(workspace.key).get().tabs.filter(tab => tab.panelId === "paseo/agent") : undefined;
     const agents = workspace.items.filter(ref => ref.hostId === main.hostId);
     const ordered = tabs?.length ? tabs.map(tab => agents.find(ref => ref.id === tab.params.agentId)).filter(ref => !!ref) : agents;
+    const key = chatKey(main.hostId, workspace.key);
+    const last = lastChats.get(key) ?? await readSidebarValue(key).catch(() => null);
     const inState = (ref: AgentRef, state: string) => chats.find(group => group.key === "state:" + state)?.items.includes(ref);
     const unread = (ref: AgentRef) => bot.unread && (bot.unread.agentId ?? main.id) === ref.id;
-    return ordered.find(ref => waiting.includes(ref.id) || inState(ref, "choice") || (local && reviewScopes?.get(ref.id)?.draftIds.length) ||
-      (unread(ref) && bot.unread?.permission)) ??
+    return ordered.find(ref => ref.id === last) ??
+      ordered.find(ref => waiting.includes(ref.id) || inState(ref, "choice") || (local && reviewScopes?.get(ref.id)?.draftIds.length) ||
+        (unread(ref) && bot.unread?.permission)) ??
       ordered.find(ref => inState(ref, "unread") || unread(ref)) ??
       ordered.find(ref => inState(ref, "running")) ?? ordered[0] ?? main;
   }
@@ -418,9 +441,11 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     if (teamFor(bot)) return openTeam(bot.id);
     const request = ++latestOpen.current;
     data.setError("");
-    void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(({ agent, waitingAgentIds }) => {
+    void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(async ({ agent, waitingAgentIds }) => {
       if (!agent || request !== latestOpen.current) return;
-      openAgent(preferredChat(bot, agent, waitingAgentIds));
+      const target = await preferredChat(bot, agent, waitingAgentIds);
+      if (request !== latestOpen.current) return;
+      openAgent(target);
       if (agent.id !== bot.agentId) void botList.refetch();
     }).catch((error) => {
       if (request === latestOpen.current) data.setError(data.label(error));

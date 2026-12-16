@@ -41,28 +41,32 @@ export const sidebarOrder = app[orderRuntimeKey] ??= createSidebarOrder({
     const locks = storage.localStorage && globalThis.navigator?.locks;
     return locks ? locks.request(orderStorageKey, work) : work();
   },
-  async read() {
-    if (storage.localStorage) return storage.localStorage.getItem(orderStorageKey);
-    const native = nativeOrderStorage();
-    if (!native) return null;
-    return new Promise((resolve, reject) => native.multiGet([orderStorageKey], (errors, values) => {
-      if (errors?.length) reject(new Error("OPERATION_FAILED"));
-      else resolve(values?.[0]?.[1] ?? null);
-    }));
-  },
-  async write(value) {
-    if (storage.localStorage) {
-      storage.localStorage.setItem(orderStorageKey, value);
-      return;
-    }
-    const native = nativeOrderStorage();
-    if (!native) throw new Error("OPERATION_FAILED");
-    await new Promise<void>((resolve, reject) => native.multiSet([[orderStorageKey, value]], (errors) => {
-      if (errors?.length) reject(new Error("OPERATION_FAILED"));
-      else resolve();
-    }));
-  },
+  read: () => readSidebarValue(orderStorageKey),
+  write: value => writeSidebarValue(orderStorageKey, value),
 });
+
+export async function readSidebarValue(key: string) {
+  if (storage.localStorage) return storage.localStorage.getItem(key);
+  const native = nativeOrderStorage();
+  if (!native) return null;
+  return new Promise<string | null>((resolve, reject) => native.multiGet([key], (errors, values) => {
+    if (errors?.length) reject(new Error("OPERATION_FAILED"));
+    else resolve(values?.[0]?.[1] ?? null);
+  }));
+}
+
+export async function writeSidebarValue(key: string, value: string) {
+  if (storage.localStorage) {
+    storage.localStorage.setItem(key, value);
+    return;
+  }
+  const native = nativeOrderStorage();
+  if (!native) throw new Error("OPERATION_FAILED");
+  await new Promise<void>((resolve, reject) => native.multiSet([[key, value]], (errors) => {
+    if (errors?.length) reject(new Error("OPERATION_FAILED"));
+    else resolve();
+  }));
+}
 
 export function useSidebarOrder() {
   useEffect(() => {

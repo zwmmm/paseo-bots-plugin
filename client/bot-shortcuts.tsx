@@ -53,7 +53,7 @@ const agentTabPrefix = "workspace-tab-agent_";
 
 // The sidebar's composer hook only sees the installation host. For Web navigation,
 // resolve a remote chat from the selected Agent tab of the current workspace.
-export function readFocusedAgentKey() {
+export function readFocusedAgentKey(client?: plugin.PluginClientContext, localHostId?: string) {
   const document = globalThis.document;
   const route = globalThis.location?.pathname?.match(/^\/h\/([\w-]+)\/workspace\/([\w-]+)(?:\/|$)/);
   if (!document || !route) return;
@@ -64,6 +64,11 @@ export function readFocusedAgentKey() {
   const tabs = scope?.querySelectorAll('[data-testid^="workspace-tab-"][aria-selected="true"]');
   const tabId = tabs?.length === 1 ? tabs[0].getAttribute("data-testid") : null;
   if (tabId?.startsWith(agentTabPrefix)) return JSON.stringify([hostId, tabId.slice(agentTabPrefix.length)]);
+  if (!tabs?.length && hostId === localHostId && workspace) {
+    const layout = client?.workspaceLayout?.(workspaceId).get();
+    const tab = layout?.tabs.find(item => item.id === layout.focusedTabId);
+    if (tab?.panelId === "paseo/agent") return JSON.stringify([hostId, tab.params.agentId]);
+  }
 }
 
 export function subscribeToAgentFocus(update: () => void) {

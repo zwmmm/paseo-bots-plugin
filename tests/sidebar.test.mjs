@@ -37,7 +37,7 @@ const element = (tag) => ({ children, accessibilityLabel, accessibilityState, "a
 const cache = new QueryClient();
 cache.setQueryData(["assistants", "list"], { bots: [fixture] });
 const stubs = {
-  react: { ...require("react"), useEffect(effect) { effects?.push(effect); }, useState(initial) {
+  react: { ...require("react"), useEffect(effect, deps) { if (!focusedComposers.length || deps?.includes(focusedComposers[0])) effects?.push(effect); }, useState(initial) {
     const state = useState(initial);
     if (sidebarSettings && initial === null) return [sidebarSettings.value, (value) => { sidebarSettings.value = value; }];
     return state;
@@ -459,9 +459,22 @@ test("opening a Bot prioritizes choices, unread results, running tabs and then t
     await check({}, {}, "second");
     await check(running, { ...permission, workspaceId: "other" }, "second");
     await check({}, { ...permission, background: true }, "second");
+    sidebarAgents = [agent(opened.id), agent("second"), agent("third")];
+    const focused = { agent: { metadata: { "personal-assistants.bot-id": fixture.id } } };
+    focusedComposers = [focused];
+    effects = [];
+    renderSidebar({ composerClient: { ...composerClient, composers: ({ agentId }) => agentId === "third" ? [focused] : [] } });
+    const cleanups = effects.map(effect => effect());
+    effects = undefined;
+    focusedComposers = [];
+    for (const cleanup of cleanups) cleanup?.();
+    await check(permission, {}, "third");
+    await check(permission, { status: "closed" }, "second");
     tabs.splice(0, tabs.length, { panelId: "paseo/new_tab", params: {} }, { panelId: "paseo/files", params: {} });
     await check({}, running, "third", {}, []);
   } finally {
+    effects = undefined;
+    focusedComposers = [];
     sidebarAgents = [];
     openBotRequest = undefined;
   }
@@ -502,6 +515,13 @@ test("sidebar focus follows a workspace route commit after the destination chat 
     location.pathname = "/h/remote/workspace/destination";
     navigation.dispatchEvent(new Event("currententrychange"));
     assert.deepEqual(focusedKeys, ['["host","old-agent"]', '["remote","new-agent"]']);
+
+    destination.querySelectorAll = () => [];
+    const client = { workspaceLayout: () => ({ get: () => ({
+      focusedTabId: "tab", tabs: [{ id: "tab", panelId: "paseo/agent", params: { agentId: "compact" } }],
+    }) }) };
+    assert.equal(readFocusedAgentKey(client, "host"), undefined);
+    assert.equal(readFocusedAgentKey(client, "remote"), '["remote","compact"]');
 
     location.pathname = "/h/remote/open-project";
     navigation.dispatchEvent(new Event("currententrychange"));
