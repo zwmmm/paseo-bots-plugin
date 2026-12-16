@@ -10,25 +10,23 @@ Add personal Bots to the Paseo sidebar. Use native Agent chats to save preferenc
 
 [Install and set up](#install-and-set-up) · [Quick start](#quick-start) · [Meetings and Teams](#meetings-and-teams) · [Email](#email) · [Automation](#automation) · [Agent guide](docs/agent-guide.md) · [Contribute](#contribute)
 
-**Friday launch check · 31-second demo** — Follow a live meeting, review timestamped notes, then ask a Team to check the launch page and summarize its findings. [English MP4](docs/assets/Friday-Launch-en.mp4?raw=true) · [Simplified Chinese MP4](docs/assets/Friday-Launch-zh-CN.mp4?raw=true)
-
-[**▶ Watch the 26-second video**](https://cdn.jsdelivr.net/gh/zwmmm/paseo-bots-plugin@d8d349d1f37bd76676c53d8258834f5a148e7a7a/assets/promo/en/paseo-bots.mp4) · [Download MP4](assets/promo/en/paseo-bots.mp4?raw=true)
+[**▶ Watch in English**](https://cdn.jsdelivr.net/gh/zwmmm/paseo-bots-plugin@d460d57338871b9c9802a01230c2c6a61cff9b71/docs/assets/Friday-Launch-en.mp4) · [**▶ Watch in Simplified Chinese**](https://cdn.jsdelivr.net/gh/zwmmm/paseo-bots-plugin@d460d57338871b9c9802a01230c2c6a61cff9b71/docs/assets/Friday-Launch-zh-CN.mp4)
 
 <table>
   <tr>
-    <td width="33%"><a href="assets/promo/en/01-friday.png"><img src="assets/promo/en/01-friday.png" alt="Friday at 5:59 PM with three last-minute requests" width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/02-crew.png"><img src="assets/promo/en/02-crew.png" alt="Just you. A whole crew." width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/03-sidebar.png"><img src="assets/promo/en/03-sidebar.png" alt="Ally, Scout, Penny and Dash in the Paseo sidebar" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/01-friday.png"><img src="docs/assets/friday-launch/01-friday.png" alt="Friday at 5:59 PM, with copy and colors to check before launch" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/02-crew.png"><img src="docs/assets/friday-launch/02-crew.png" alt="Just you. A whole crew." width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/03-transcript.png"><img src="docs/assets/friday-launch/03-transcript.png" alt="Live transcript of the launch page meeting" width="100%"></a></td>
   </tr>
   <tr>
-    <td width="33%"><a href="assets/promo/en/04-review.png"><img src="assets/promo/en/04-review.png" alt="Scout spots a double charge during a pull request review" width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/05-copy.png"><img src="assets/promo/en/05-copy.png" alt="Penny remembers to keep release notes to three lines" width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/06-report.png"><img src="assets/promo/en/06-report.png" alt="Dash prepares a weekly update every Friday at 6 PM" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/04-notes.png"><img src="docs/assets/friday-launch/04-notes.png" alt="Timestamped HTML meeting notes in chat" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/05-team.png"><img src="docs/assets/friday-launch/05-team.png" alt="Selecting the Launch Team from the sidebar" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/06-brief.png"><img src="docs/assets/friday-launch/06-brief.png" alt="Asking Review to check the copy and Design to check the colors" width="100%"></a></td>
   </tr>
   <tr>
-    <td width="33%"><a href="assets/promo/en/07-return.png"><img src="assets/promo/en/07-return.png" alt="The finished weekly report appears in chat" width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/08-together.png"><img src="assets/promo/en/08-together.png" alt="Ally and the crew of personal Bots" width="100%"></a></td>
-    <td width="33%"><a href="assets/promo/en/09-install.png"><img src="assets/promo/en/09-install.png" alt="Find Paseo Bots in the plugin catalog" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/07-replies.png"><img src="docs/assets/friday-launch/07-replies.png" alt="Review and Design share their findings" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/08-recap.png"><img src="docs/assets/friday-launch/08-recap.png" alt="The Team summarizes both reviews at 6 PM" width="100%"></a></td>
+    <td width="33%"><a href="docs/assets/friday-launch/09-install.png"><img src="docs/assets/friday-launch/09-install.png" alt="Paseo Bots in the plugin catalog" width="100%"></a></td>
   </tr>
 </table>
 
