@@ -45,7 +45,7 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
     { name: "Unix socket", path: join(home, "daemon.sock"), skip: process.platform === "win32" },
     {
       name: "owner IPC",
-      path: process.platform === "win32" ? `\\\\.\\pipe\\paseo-bots-test-${process.pid}` : join(home, "owner.sock"),
+      path: process.platform === "win32" ? `\\\\.\\pipe\\paseo-bots-test-${process.pid}` : join(home, "owner with spaces.sock"),
       ownerIpc: true,
     },
   ];

@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
-import { isIPv6 } from "node:net";
+import { connect as connectSocket, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { WebSocketLike } from "@getpaseo/client/internal/daemon-client-transport-types";
 import { createHostClient } from "@getpaseo/client/node";
 import { execCommand } from "@getpaseo/plugin/server";
 import { validateCronExpression } from "@getpaseo/protocol/schedule/cron-expression";
+import { WebSocket } from "ws";
 import type { Task, TaskAgent, TaskChange, TaskChangeReview, TaskPermissions } from "../shared/bots";
 
 type Client = ReturnType<typeof createHostClient>;
@@ -47,8 +50,7 @@ async function localEndpoint(home: string) {
   const status = JSON.parse(stdout) as { listen?: unknown; ownerEndpoint?: unknown };
   if (status.ownerEndpoint != null) {
     const endpoint = status.ownerEndpoint;
-    if (typeof endpoint !== "string" ||
-        !(process.platform === "win32" ? endpoint.startsWith("\\\\.\\pipe\\") : endpoint.startsWith("/"))) {
+    if (typeof endpoint !== "string") {
       throw new Error("SCHEDULE_HOST_UNAVAILABLE");
     }
     return { connection: endpoint, ownerIpc: true };
@@ -63,6 +65,21 @@ async function localEndpoint(home: string) {
   return { connection, ownerIpc: false };
 }
 
+export function createOwnerIpcClient(endpoint: string, config: Parameters<typeof createHostClient>[1]) {
+  if (!(process.platform === "win32" ? endpoint.startsWith("\\\\.\\pipe\\") : endpoint.startsWith("/"))) {
+    throw new Error("SCHEDULE_HOST_UNAVAILABLE");
+  }
+  return new DaemonClient({
+    ...config,
+    url: "ws://localhost/ws",
+    webSocketFactory: (url, options) => new WebSocket(url, options?.protocols, {
+      headers: options?.headers,
+      createConnection: () => connectSocket(endpoint),
+      maxPayload: 100 * 1024 * 1024,
+    }) as unknown as WebSocketLike,
+  });
+}
+
 export function localDaemon(home: string) {
   let endpoint: ReturnType<typeof localEndpoint> | undefined;
   async function connect() {
@@ -71,7 +88,7 @@ export function localDaemon(home: string) {
     let client: Client | undefined;
     try {
       const { connection, ownerIpc } = await address;
-      client = createHostClient(connection, {
+      client = (ownerIpc ? createOwnerIpcClient : createHostClient)(connection, {
         clientId: randomUUID(), clientType: "cli", appVersion: "0.17.5", connectTimeoutMs: 8_000,
         reconnect: { enabled: false },
         localCredential: ownerIpc ? undefined

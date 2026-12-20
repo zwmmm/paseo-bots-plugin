@@ -6,10 +6,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { execCommand } from "@getpaseo/plugin/server";
+import { createOwnerIpcClient } from "../server/schedules.ts";
 
 const daemonStatus = async (...args) =>
   JSON.parse((await execCommand("paseo", ["daemon", "status", ...args, "--json"])).stdout);
-const daemonClient = async ({ listen, home, ownerEndpoint }) => createHostClient(ownerEndpoint ?? listen, {
+const daemonClient = async ({ listen, home, ownerEndpoint }) => (ownerEndpoint ? createOwnerIpcClient : createHostClient)(ownerEndpoint ?? listen, {
   clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
   localCredential: ownerEndpoint ? undefined
     : async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
