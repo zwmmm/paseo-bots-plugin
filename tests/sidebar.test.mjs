@@ -1363,8 +1363,9 @@ test("GitHub event choices stay open, include creation and support both search l
   const { GitHubEventSelect, matchingEvents } = loadModule(resolve(import.meta.dirname, "../client/github-event-select"));
   for (const query of ["议题评论", "Issue comment", "issue_comment"]) assert.deepEqual(matchingEvents(query), ["issue_comment"]);
   let events = ["pull_request.opened"];
+  let open = "event";
   const render = () => renderToStaticMarkup(createElement(GitHubEventSelect, {
-    theme, t: translator, events, narrow: true, open: "event", setOpen: assert.fail,
+    theme, t: translator, events, narrow: true, open, setOpen: (value) => { open = value; },
     onChange: (value) => { events = value; },
   }));
   render();
@@ -1375,6 +1376,9 @@ test("GitHub event choices stay open, include creation and support both search l
   assert.deepEqual(events, []);
   pressHandlers.get("githubAll")();
   assert.equal(events.length, 58);
+  assert.equal(open, "event");
+  pressHandlers.get("githubDone")();
+  assert.equal(open, undefined);
 });
 
 test("event editor and chat show the same choices and connection actions are independent", () => {

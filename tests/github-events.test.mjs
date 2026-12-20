@@ -62,7 +62,7 @@ const fixtures = {
   secret_scanning_alert_location: {action: "created", alert: {secret_type: "demo"}, location: {}},
   secret_scanning_custom_pattern: {action: "bulk_dry_run_completed", dry_run: {}},
   secret_scanning_scan: {action: "completed", type: "backfill", source: "git", secret_types: []},
-  security_and_analysis: {changes: {security_and_analysis: {}}},
+  security_and_analysis: {changes: {from: {security_and_analysis: {}}}},
   star: {action: "created", starred_at: null},
   status: {sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", state: "pending"},
   sub_issues: {action: "parent_issue_added", parent_issue: {}, sub_issue: {}},
@@ -92,4 +92,22 @@ test("relationship events can omit inaccessible issue objects", async () => {
   assert.equal(identifyGitHubEvent({ action: "relates_to_added", issue_id: 1 }), "issue_relates_to");
   assert.equal(identifyGitHubEvent({ action: "parent_issue_removed", sub_issue: { id: 1 } }), "sub_issues");
   assert.equal(identifyGitHubEvent({ action: "relates_to_added", issue_id: 1, comment: {} }), undefined);
+});
+
+test("PR synchronization carries push-like SHAs without becoming a push", async () => {
+  const { identifyGitHubEvent } = await import("../server/github-events.ts");
+  const update = { action: "synchronize", pull_request: { number: 1 }, before: "a".repeat(40), after: "b".repeat(40) };
+  assert.equal(identifyGitHubEvent(update), "pull_request");
+  assert.equal(identifyGitHubEvent({ ...update, action: "opened" }), undefined);
+});
+
+test("only the relevant actions can carry a second event object", async () => {
+  const { identifyGitHubEvent } = await import("../server/github-events.ts");
+  const issue = { id: 1, number: 2 };
+  const milestone = { id: 3 };
+  assert.equal(identifyGitHubEvent({ issue, milestone, action: "opened" }), undefined);
+  assert.equal(identifyGitHubEvent({ issue, milestone, action: "milestoned" }), "issues");
+  assert.equal(identifyGitHubEvent({ issue, type: {}, action: "typed" }), "issues");
+  assert.equal(identifyGitHubEvent({ issue, status: {}, action: "status_changed" }), "issues");
+  assert.equal(identifyGitHubEvent({ discussion: {}, label: {}, action: "labeled" }), "discussion");
 });

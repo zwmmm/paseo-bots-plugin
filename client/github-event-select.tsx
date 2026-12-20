@@ -66,6 +66,7 @@ export function GitHubEventSelect({ theme, t, events, onChange, narrow, open, se
         <View style={wrapRow}>
           <TextAction theme={theme} label={t("githubAll")} onPress={() => onChange([...githubChoices])} />
           <TextAction theme={theme} label={t("githubClear")} onPress={() => onChange([])} />
+          <TextAction theme={theme} label={t("githubDone")} onPress={() => setOpen(undefined)} />
         </View>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled">

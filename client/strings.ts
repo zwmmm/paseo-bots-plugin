@@ -998,6 +998,7 @@ export const translations = {
   "github_workflow_run": ["Workflow run", null, "工作流运行"],
   githubSearch: ["Search events", null, "搜索事件"],
   githubAll: ["Select all", null, "全选"],
+  githubDone: ["Done", "완료", "完成"],
   githubClear: ["Clear", null, "清空"],
   githubChoose: ["Choose at least one event", null, "请至少选择一个事件"],
   githubCount: ["{count} selected", null, "已选 {count} 项"],

@@ -142,7 +142,7 @@ function NativePopup({ anchor, label, theme, desiredHeight, minWidth, onClose, c
     return () => { active = false; };
   }, [anchor, viewport.width, viewport.height, desiredHeight, minWidth]);
   return position && <Modal transparent onRequestClose={onClose}>
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={onClose}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
       <View accessibilityLabel={label} accessibilityRole="list" style={{ position: "absolute", ...position,
         borderWidth: 1, borderColor: theme.colors.border, borderRadius: 6, backgroundColor: theme.colors.surface0, overflow: "hidden" }}>

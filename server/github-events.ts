@@ -25,8 +25,7 @@ const shapes: Partial<Record<GitHubEvent, string[]>> = {
 const companions: Partial<Record<GitHubEvent, string[]>> = {
   issue_dependencies: ["blocked_issue", "blocking_issue"], issue_relates_to: ["issue", "related_issue"],
   sub_issues: ["parent_issue"],
-  issues: ["label", "milestone"], pull_request: ["label", "milestone"],
-  discussion: ["label"], deployment: ["workflow_run"], deployment_status: ["workflow_run", "check_run"],
+  deployment: ["workflow_run"], deployment_status: ["workflow_run", "check_run"],
   workflow_job: ["deployment"],
 };
 const catalog = (Object.keys(githubActions) as GitHubEvent[]).map((event) => ({
@@ -46,6 +45,20 @@ function validField(key: string, value: unknown) {
   }
 }
 
+function allowsCompanion(event: GitHubEvent, key: string, body: Payload) {
+  if (companions[event]?.includes(key)) return true;
+  if (event !== "issues" && event !== "pull_request" && event !== "discussion") return false;
+  switch (key) {
+    case "label": return body.action === "labeled" || body.action === "unlabeled" ||
+      (event === "issues" && body.action === "edited");
+    case "milestone": return body.action === "milestoned" || body.action === "demilestoned";
+    case "type": return event === "issues" && (body.action === "typed" || body.action === "untyped");
+    case "status": return event === "issues" && body.action === "status_changed";
+    case "after": return event === "pull_request" && body.action === "synchronize" && commitId(body.after);
+    default: return false;
+  }
+}
+
 function distinguishes(event: GitHubEvent, body: Payload) {
   const alert = object(body.alert) ? body.alert : {};
   switch (event) {
@@ -54,7 +67,8 @@ function distinguishes(event: GitHubEvent, body: Payload) {
     case "code_scanning_alert": return object(alert.tool) || object(alert.rule);
     case "dependabot_alert": return object(alert.dependency) || object(alert.security_advisory);
     case "secret_scanning_alert": case "secret_scanning_alert_location": return typeof alert.secret_type === "string";
-    case "security_and_analysis": return object(body.changes) && "security_and_analysis" in body.changes;
+    case "security_and_analysis": return object(body.changes) && object(body.changes.from) &&
+      "security_and_analysis" in body.changes.from;
     case "push": return typeof body.ref === "string";
     case "public": case "repository": case "watch": case "branch_protection_configuration":
       return Object.keys(body).every((key) =>
@@ -70,7 +84,7 @@ export function identifyGitHubEvent(body: Payload): GitHubEvent | undefined {
   const matches = catalog.filter(({ event, fields, actions }) =>
     (actions.length ? typeof body.action === "string" && actions.includes(body.action) : body.action === undefined) &&
     fields.every((key) => validField(key, body[key])) &&
-    present.every((key) => fields.includes(key) || companions[event]?.includes(key)) &&
+    present.every((key) => fields.includes(key) || allowsCompanion(event, key, body)) &&
     distinguishes(event, body));
   if (matches.length === 1) return matches[0].event;
 }
