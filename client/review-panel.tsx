@@ -6,7 +6,7 @@ import { Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/u
 import type { HubBindingPreview, NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
 import { readableMuted } from "./colors";
-import { eventLabel, eventSourceLabel } from "./event-tasks";
+import { eventNames, eventSourceLabel } from "./event-tasks";
 import { isUnattendedMode } from "../shared/task-permissions";
 import { assistantErrorKey } from "./data";
 import { ReviewDiffCard, ReviewTextDiff } from "./review-text-diff";
@@ -115,7 +115,7 @@ function EventTaskReviewContent({ draft, theme, t, profileNames }: {
     return <>
       <FieldDiffs theme={theme} fields={[
         [t("eventSource"), t(eventSourceLabel[previous.source]), t(eventSourceLabel[trigger.source])],
-        [t("eventType"), t(eventLabel[previous.event]), t(eventLabel[trigger.event])],
+        [t("eventType"), eventNames(previous, t), eventNames(trigger, t)],
         [t("eventRepository"), previous.source === "github" ? previous.repository : undefined,
           trigger.source === "github" ? trigger.repository : undefined],
         [t("scheduleModel"), profileAgentText(previousAgent, t, profileNames), model],
@@ -129,7 +129,7 @@ function EventTaskReviewContent({ draft, theme, t, profileNames }: {
     <FieldGroup {...{ theme, narrow }} testID="bot-event-review-trigger" title={t("eventTriggerGroup")}>
       <FieldRow narrow={narrow}>
         {field(t("eventSource"), t(eventSourceLabel[trigger.source]))}
-        {field(t("eventType"), t(eventLabel[trigger.event]))}
+        {field(t("eventType"), eventNames(trigger, t))}
       </FieldRow>
       {trigger.source === "github" && field(t("eventRepository"), trigger.repository, false)}
     </FieldGroup>

@@ -190,3 +190,40 @@ test("A signed GitHub creation cannot be replayed with a different delivery head
   assert.ok(!JSON.stringify(runs).includes("External title"));
   assert.ok(!JSON.stringify(runs).includes("External issue instructions"));
 });
+
+test("one signed endpoint filters multiple events and deduplicates signed updates", async (t) => {
+  const { root, tasks } = await fixture(t);
+  const events = ["issues.opened", "pull_request.opened", "push", "workflow_run", "issue_comment"];
+  const task = await create(tasks, "a", { source: "github", repository: github.repository, events });
+  const receiver = await startEventReceiver(root, tasks, () => {});
+  t.after(receiver.close);
+  const { url, secret } = await receiver.connection("a", task.id);
+  let delivery = 0;
+  async function send(event, payload, key = String(++delivery)) {
+    const body = JSON.stringify({ repository: { full_name: github.repository }, ...payload });
+    const signature = createHmac("sha256", secret).update(body).digest("hex");
+    return (await fetch(url, { method: "POST", body, headers: {
+      "X-GitHub-Event": event, "X-GitHub-Delivery": key, "X-Hub-Signature-256": "sha256=" + signature,
+    } })).status;
+  }
+  const issue = { id: 10, number: 2 };
+  assert.equal(await send("issues", { action: "opened", issue }), 202);
+  assert.equal(await send("pull_request", { action: "opened", pull_request: issue }), 202);
+  assert.equal(await send("issues", { action: "closed", issue }), 204);
+  assert.equal(await send("push", { ref: "refs/heads/main", after: "a".repeat(40) }), 202);
+  const run = { action: "requested", workflow_run: { id: 1 } };
+  assert.equal(await send("workflow_run", run), 202);
+  assert.equal(await send("workflow_run", run), 204);
+  assert.equal(await send("workflow_run", { ...run, action: "completed" }), 202);
+  const comment = { action: "edited", issue, comment: { id: 3, body: "private text" } };
+  assert.equal(await send("issue_comment", comment), 202);
+  await tasks.change("a", { action: "update_event_task", id: task.id, revision: 1,
+    task: { agent, prompt, trigger: { ...task.trigger, events: [...events, "issues"] } } });
+  assert.equal(await send("issues", comment), 204);
+  assert.equal(await send("issues", { action: "opened", issue }), 204);
+  assert.equal(await send("issues", { action: "edited", issue }), 202);
+  assert.equal(await send("issues", { action: "closed", issue }, "1"), 204);
+  const pending = await tasks.pending();
+  assert.equal(pending.length, 7);
+  assert.doesNotMatch(JSON.stringify(pending), /private text/);
+});

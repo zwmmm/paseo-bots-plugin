@@ -105,14 +105,14 @@ Try this in your Bot chat. “Every Monday at 09:00, summarize the open launch d
 
 ### Event tasks
 
-Open **Bot settings → Tasks → Event tasks** to react to a generic webhook, a newly opened GitHub pull request or issue, a completed Bot chat turn, or [incoming email](#email). Each match starts a separate Agent with the saved instructions, model, and permissions. The Bot's chat shows the status and links to the run or its permission settings.
+Open **Bot settings → Tasks → Event tasks** to react to a generic webhook, one or more GitHub repository events, a completed Bot chat turn, or [incoming email](#email). Each match starts a separate Agent with the saved instructions, model, and permissions. The Bot's chat shows the status and links to the run or its permission settings.
 
 <details>
 <summary>Configure GitHub and webhook delivery</summary>
 
 For remote senders, forward `/bot-events/` through your HTTPS reverse proxy to the loopback address shown in **Connection settings**. The listener keeps its port across restarts. Set `PASEO_BOT_EVENTS_PUBLIC_URL` in the daemon's environment to show the public HTTPS origin in copyable URLs. Keep the daemon running to receive events. Copy the signing secret or bearer token from the task's connection settings.
 
-- **GitHub.** Add the task's Payload URL and Secret in the repository's Webhooks settings. Use `application/json` and select **Pull requests** or **Issues**. Open a test pull request or issue to verify delivery. The task receives the event type and the URL of the new item along with its saved instructions.
+- **GitHub.** Add the task's Payload URL and Secret in the repository's Webhooks settings. Use `application/json` and subscribe to the types selected in the task. For example, subscribe to both **Pull requests** and **Issues** and select **PR opened** and **Issue opened** in Paseo to run only on creation. Saving a task leaves GitHub subscriptions unchanged. Verify each selection with a signed test delivery.
 - **Generic webhook.** Send a POST with `Authorization: Bearer <token>`. Set an `Idempotency-Key` and reuse it when retrying the same delivery.
 
 </details>

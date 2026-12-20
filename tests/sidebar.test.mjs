@@ -851,18 +851,37 @@ test("settings distinguish an offline host from a missing Bot and offer retry", 
 test("General shows the host scope before approvals, keeps memory separate and counts legacy context", () => {
   const { BotPluginSettings } = loadModule(resolve(import.meta.dirname, "../client/approval-settings"));
   const sdk = stubs["@getpaseo/plugin/client"];
+  let memoryExtractorModel;
   sdk.useSettings = ({ id }) => ({ status: "ready", values: id === "approvals"
-    ? { approveSkillChanges: false, approveTaskChanges: true, approveMcpChanges: true, autoExtractMemories: false }
+    ? { approveSkillChanges: false, approveTaskChanges: true, approveMcpChanges: true, autoExtractMemories: false, memoryExtractorModel }
     : { instructions: "Notes" } });
   try {
     const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client: cache },
       createElement(BotPluginSettings, { theme, layout: layouts, host: { id: "host" } })));
     assert.match(markup, /5 \/ 4000/);
+    assert.match(markup, /memoryExtractorModel.*hostDefault/);
+    memoryExtractorModel = { profileId: "work" };
+    const profiles = new QueryClient();
+    profiles.setQueryData(["bot-agent-providers", "host", undefined], {
+      availableProviders: ["future"], profiles: [{ id: "work", name: "Work", provider: "future", model: "org/model" }],
+    });
+    const withProfiles = renderToStaticMarkup(createElement(QueryClientProvider, { client: profiles },
+      createElement(BotPluginSettings, { theme, layout: layouts, host: { id: "host" } })));
+    assert.match(withProfiles, /memoryExtractorModel.*Work/);
     assert.match(markup, /approvalScope.*approveTaskChanges.*approveMcpChanges.*aria-label="memory".*autoExtractMemories" aria-checked="false"/);
     assert.doesNotMatch(markup, /approveSkillChanges|reviewConfirmed/);
   } finally {
     delete sdk.useSettings;
   }
+});
+
+test("queued model changes survive settings reload without overwriting concurrent edits", () => {
+  const { queuedSettingsPatch } = loadModule(resolve(import.meta.dirname, "../client/approval-settings"));
+  const pending = { memoryExtractorModel: { provider: "future", model: "large" } };
+  const changes = { memoryExtractorModel: { profileId: "work" } };
+  const latest = { memoryExtractorModel: { model: "large", provider: "future" } };
+  assert.deepEqual(queuedSettingsPatch(latest, pending, changes), changes);
+  assert.deepEqual(queuedSettingsPatch({ memoryExtractorModel: null }, pending, changes), {});
 });
 
 test("profile saves complete while their queries are still refreshing", async () => {
@@ -1357,4 +1376,66 @@ test("Minutes shows its connection state under the name and its description belo
     assert.ok(text.includes("ComposioconnectConnectedconnectDetailsconnectComposioDescription"), text);
   }
   client.clear();
+});
+
+test("GitHub events use the shared multiselect and toggle without closing", () => {
+  const { GitHubEventSelect } = loadModule(resolve(import.meta.dirname, "../client/github-event-select"));
+  let events = ["pull_request.opened"];
+  const render = () => renderToStaticMarkup(createElement(GitHubEventSelect, {
+    theme, t: translator, events, narrow: true, open: "event", setOpen: assert.fail,
+    onChange: (value) => { events = value; },
+  }));
+  assert.match(render(), /role="listbox"[^>]*aria-multiselectable="true"/);
+  pressHandlers.get("github_issues")();
+  assert.deepEqual(events, ["pull_request.opened", "issues", "issues.opened"]);
+  assert.match(render(), /aria-label="eventIssue" aria-selected="true"/);
+  pressHandlers.get("eventIssue")();
+  assert.deepEqual(events, ["pull_request.opened"]);
+  render();
+  pressHandlers.get("eventPr")();
+  assert.deepEqual(events, []);
+  assert.match(render(), /githubChoose/);
+});
+
+test("the shared single select still closes on selection", () => {
+  const { Select } = loadModule(resolve(import.meta.dirname, "../client/rnr/select"));
+  const calls = [];
+  const html = renderToStaticMarkup(createElement(Select, {
+    theme, label: "Source", value: "github", expanded: true,
+    choices: [{ value: "github", label: "GitHub" }, { value: "webhook", label: "Webhook" }],
+    onChange: (value) => calls.push(value), onClose: () => calls.push("close"),
+  }));
+  assert.doesNotMatch(html, /aria-multiselectable/);
+  pressHandlers.get("Webhook")();
+  assert.deepEqual(calls, ["webhook", "close"]);
+});
+
+test("event editor and chat show the same choices and connection actions are independent", () => {
+  const { translations } = loadModule(resolve(import.meta.dirname, "../client/strings"));
+  const { EventTaskEditor, EventTaskList } = loadModule(resolve(import.meta.dirname, "../client/event-tasks"));
+  const { DialogReviewContent } = loadModule(resolve(import.meta.dirname, "../client/review-panel"));
+  const task = { id: "demo", enabled: true, revision: 1, prompt: "Review",
+    trigger: { source: "github", repository: "demo/repo", events: ["issues.opened", "pull_request.opened"] },
+    agent: { provider: "codex", model: "demo", modeId: "ask" } };
+  const client = new QueryClient();
+  client.setQueryData(["assistants", "demo", "event-tasks", undefined, "local"], [task,
+    { ...task, id: "signal", enabled: false, trigger: { source: "webhook", event: "request" } }]);
+  for (const [column, names] of [[0, "Issue opened, PR opened"], [2, "Issue 创建, PR 创建"]]) {
+    const t = (key) => translations[key]?.[column] ?? key;
+    const actions = [];
+    const props = { theme, data: { t }, id: "demo", onEdit: (item) => actions.push(item.id), onConnect: (id) => actions.push("connect " + id) };
+    const render = (component, extra) => renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(component, { ...props, ...extra })));
+    assert.ok(render(EventTaskEditor, { task }).includes(names));
+    assert.ok(render(DialogReviewContent, { t, draft: { kind: "event-task.change", action: "create", after: task } }).includes(names));
+    pressHandlers.clear();
+    const html = render(EventTaskList);
+    assert.ok(html.indexOf(t("eventWaiting")) < html.indexOf(t("eventConnect")));
+    for (const label of ["demo/repo", t("eventWebhook")]) {
+      const find = (action) => [...pressHandlers].find(([name]) => name?.includes(label) && name.includes(t(action)))[1];
+      find("eventConnect")();
+      find("edit")();
+    }
+    assert.deepEqual(actions, ["connect demo", "demo", "connect signal", "signal"]);
+  }
 });

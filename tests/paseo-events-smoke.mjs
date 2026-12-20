@@ -51,7 +51,9 @@ const result = (task, state) => until(async () => {
   return match;
 }, "Missing " + state + " event receipt for " + task.trigger.source);
 async function connection(task) {
-  return (await tasks({ action: "event_connection", id: task.id })).eventConnection;
+  const connection = (await tasks({ action: "event_connection", id: task.id })).eventConnection;
+  assert.match(connection.localOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
+  return { ...connection, url: connection.localOrigin + new URL(connection.url).pathname };
 }
 async function webhook(task, key, valid = true) {
   const { url, secret } = await connection(task);
@@ -149,7 +151,7 @@ try {
     const review = await invoke("assistant-reviews", { ...reviewScope, op: "list" });
     return review.drafts.find(({ kind }) => kind === "event-task.change");
   }, "Missing event task proposal");
-  const requested = { trigger: { source: "github", event: "issues", repository: "demo/issues" },
+  const requested = { trigger: { source: "github", events: ["issues.opened", "pull_request.opened"], repository: "demo/issues" },
     agent: fixtureAgent, prompt: "Report the pending issues." };
   await fixturePrompt([
     { action: "list_event_sources" }, { action: "list_event_models", provider: fixtureAgent.provider },
@@ -163,7 +165,7 @@ try {
   assert.deepEqual(approved.anchor.receipts.at(-1).eventTask,
     { botId: bot.id, taskId: proposal.taskId, source: "github", waiting: true });
   const issue = (await list()).find(({ id }) => id === proposal.taskId);
-  assert.equal(issue.trigger.event, "issues");
+  assert.deepEqual(issue.trigger.events, requested.trigger.events);
   const issueConnection = await connection(issue);
   const body = JSON.stringify({ action: "opened", repository: { full_name: "demo/issues" }, issue: { id: 1234, number: 8 } });
   const signature = createHmac("sha256", issueConnection.secret).update(body).digest("hex");
@@ -174,12 +176,15 @@ try {
   const issueReport = await result(issue, "completed");
   assert.ok(JSON.stringify(await timeline(paseo.agents.ref(issueReport.data.runAgentId)))
     .includes("https://github.com/demo/issues/issues/8"));
-  const changedTask = { ...requested, prompt: "Updated instructions." };
+  const changedTask = { ...requested, trigger: { ...requested.trigger, events: [...requested.trigger.events, "push"] },
+    prompt: "Updated instructions." };
   await fixturePrompt([{ action: "update_event_task", id: issue.id, revision: issue.revision, task: changedTask }]);
   const edit = await findDraft();
   assert.equal((await list()).find(({ id }) => id === issue.id).prompt, requested.prompt);
   assert.equal((await invoke("assistant-reviews", { ...reviewScope, op: "confirm", id: edit.id })).error, undefined);
   assert.equal((await list()).find(({ id }) => id === issue.id).prompt, changedTask.prompt);
+  assert.deepEqual((await list()).find(({ id }) => id === issue.id).trigger.events, changedTask.trigger.events);
+  assert.equal((await connection(issue)).url, issueConnection.url);
   console.log("PASS 官方宿主 MCP 查询和变更，创建与编辑审核，签名 Issue 投递及接入回执");
 
   const failure = await create({ source: "webhook", event: "request" }, "fixture failure", fixtureAgent);

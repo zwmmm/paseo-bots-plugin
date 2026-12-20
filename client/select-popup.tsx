@@ -27,6 +27,8 @@ type PopupProps = {
   desiredHeight: number;
   minWidth?: number;
   menu?: boolean;
+  multiple?: boolean;
+  closeLabel?: string;
   onClose(): void;
   children: ReactNode;
 };
@@ -35,7 +37,7 @@ export function SelectPopup(props: PopupProps) {
   return Platform.OS === "web" ? <WebPopup {...props} /> : <NativePopup {...props} />;
 }
 
-function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onClose, children }: PopupProps) {
+function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, multiple, onClose, children }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const modalDismiss = useContext(ModalDismiss);
@@ -123,13 +125,13 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onC
     };
   }, [anchor, desiredHeight, minWidth, menu, modalDismiss]);
 
-  return <div ref={popup} id={id} popover="manual" role={menu ? "menu" : "listbox"} aria-label={label} style={{
+  return <div ref={popup} id={id} popover="manual" role={menu ? "menu" : "listbox"} aria-multiselectable={multiple || undefined} aria-label={label} style={{
     position: "fixed", inset: "auto", margin: 0, padding: 0, boxSizing: "border-box", overflowY: "auto",
     overscrollBehavior: "contain", border: `1px solid ${theme.colors.border}`, borderRadius: 6, backgroundColor: theme.colors.surface0,
   }}>{children}</div>;
 }
 
-function NativePopup({ anchor, label, theme, desiredHeight, minWidth, onClose, children }: PopupProps) {
+function NativePopup({ anchor, label, closeLabel, theme, desiredHeight, minWidth, onClose, children }: PopupProps) {
   const viewport = useWindowDimensions();
   const [position, setPosition] = useState<ReturnType<typeof place>>();
   useLayoutEffect(() => {
@@ -140,8 +142,8 @@ function NativePopup({ anchor, label, theme, desiredHeight, minWidth, onClose, c
     return () => { active = false; };
   }, [anchor, viewport.width, viewport.height, desiredHeight, minWidth]);
   return position && <Modal transparent onRequestClose={onClose}>
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={onClose}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={!!closeLabel} accessibilityRole="button" accessibilityLabel={closeLabel} />
       <View accessibilityLabel={label} accessibilityRole="list" style={{ position: "absolute", ...position,
         borderWidth: 1, borderColor: theme.colors.border, borderRadius: 6, backgroundColor: theme.colors.surface0, overflow: "hidden" }}>
         {children}

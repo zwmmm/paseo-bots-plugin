@@ -1,4 +1,6 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { githubTrigger } from "../shared/event-tasks.ts";
+import { commitId, identifyGitHubEvent } from "./github-events.ts";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -54,23 +56,30 @@ async function receive(tasks: EventTasks, request: IncomingMessage, response: Se
     const body = await readBody(request, true);
     if (!body) return reply(413);
     if (!equal(signature, "sha256=" + createHmac("sha256", task.secret).update(body).digest("hex"))) return reply(401);
-    if (request.headers["x-github-event"] !== trigger.event) return reply(204);
     const key = request.headers["x-github-delivery"];
     if (typeof key !== "string" || !key || key.length > 256) return reply(400);
     let payload;
     try { payload = JSON.parse(body.toString("utf8")); } catch { return reply(400); }
-    const isPullRequest = trigger.event === "pull_request";
-    const entry = isPullRequest ? payload?.pull_request : payload?.issue;
-    if (payload?.action !== "opened" || !Number.isSafeInteger(entry?.id) ||
-        !Number.isSafeInteger(entry.number) || entry.number <= 0 ||
-        typeof payload.repository?.full_name !== "string" || payload.repository.full_name.toLowerCase() !== trigger.repository) return reply(204);
+    if (typeof payload?.repository?.full_name !== "string" ||
+        payload.repository.full_name.toLowerCase() !== trigger.repository) return reply(204);
+    const type = identifyGitHubEvent(payload);
+    if (!type || request.headers["x-github-event"] !== type) return reply(204);
+    const { events } = githubTrigger.parse(trigger);
+    const opened = payload.action === "opened" && (type === "issues" || type === "pull_request");
+    if (!events.includes(type) && !(opened && events.includes(type === "issues" ? "issues.opened" : "pull_request.opened"))) return reply(204);
     delivery = key;
-    const kind = isPullRequest ? "pull request" : "issue";
-    const url = `https://github.com/${trigger.repository}/${isPullRequest ? "pull" : "issues"}/${entry.number}`;
-    event = {
-      key: JSON.stringify([trigger.event, trigger.repository, entry.id]),
-      context: `GitHub ${kind} opened: ${url}`,
-    };
+    const entry = type === "issues" ? payload.issue : payload[type];
+    const number = Number.isSafeInteger(entry?.number) && entry.number > 0 ? entry.number : undefined;
+    if (opened) {
+      if (!Number.isSafeInteger(entry?.id) || entry.id <= 0 || !number) return reply(204);
+      const kind = type === "issues" ? "issue" : "pull request";
+      const url = `https://github.com/${trigger.repository}/${type === "issues" ? "issues" : "pull"}/${number}`;
+      event = { key: JSON.stringify([type, trigger.repository, entry.id]), context: `GitHub ${kind} opened: ${url}` };
+    } else {
+      const sha = payload.after ?? payload.sha ?? entry?.head_sha;
+      const details = [type, payload.action, number && "#" + number, commitId(sha) && sha].filter(Boolean).join(" ");
+      event = { key: createHash("sha256").update(body).digest("hex"), context: `GitHub ${trigger.repository} ${details}` };
+    }
   } else {
     return reply(404);
   }

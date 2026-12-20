@@ -1,3 +1,4 @@
+import { hashKey } from "@tanstack/react-query";
 import { settingsRpc } from "@getpaseo/plugin";
 import { useRpc, useSettings, useTranslation, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSwitch } from "@getpaseo/plugin/client/ui";
@@ -7,7 +8,8 @@ import type { z } from "zod";
 import { messages } from "./strings";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import { useAssistantData } from "./data";
+import { BotAgentSettings } from "./bot-agent-settings";
+import { useAssistantData, type AssistantData } from "./data";
 import { ConnectSettings } from "./connect";
 import { Field, ModalText, Muted, row, wrapRow, SettingsTabs, ModalLoading } from "./ui";
 
@@ -19,7 +21,13 @@ const approvalToggles = [
   { key: "approveMcpChanges", hint: "approveMcpChangesHint" },
 ] as const;
 
-function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
+export function queuedSettingsPatch(latest: GeneralValues, pending: GeneralValues, changes: Partial<GeneralValues>) {
+  const keys = Object.keys(changes) as (keyof GeneralValues)[];
+  const unchanged = keys.filter((key) => changes[key] !== pending[key] && hashKey([latest[key]]) === hashKey([pending[key]]));
+  return Object.fromEntries(unchanged.map((key) => [key, changes[key]]));
+}
+
+function GeneralSettings({ theme, layout, host, data }: PluginSurfaceProps & { data: AssistantData }) {
   const { t } = useTranslation(messages);
   const settings = useSettings(approvalSettings);
   const previousContext = useSettings(globalContextSettings);
@@ -38,16 +46,14 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
     if (changes.globalContext !== undefined) changes.globalContext = changes.globalContext.trim();
     const keys = Object.keys(changes) as (keyof GeneralValues)[];
     if (pending) {
-      const queued = keys.filter((key) => changes[key] !== pending.values[key]);
-      if (queued.length) flush.current = () => {
+      if (keys.some((key) => changes[key] !== pending.values[key])) flush.current = () => {
         void pending.done.then(async (ok) => {
           if (!ok) return;
           const latest = await read({});
           if (latest.status !== "ready") return;
           const values = approvalSettings.schema.parse(latest.values);
-          const unchanged = queued.filter((key) => values[key] === pending.values[key]);
-          if (!unchanged.length) return;
-          const patch = Object.fromEntries(unchanged.map((key) => [key, changes[key]]));
+          const patch = queuedSettingsPatch(values, pending.values, changes);
+          if (!Object.keys(patch).length) return;
           await settings.save({ ...values, ...patch }, latest.revision);
         }).catch(() => {});
       };
@@ -152,6 +158,11 @@ function GeneralSettings({ theme, layout }: PluginSurfaceProps) {
       <SettingsCard>
         <SettingsSwitch label={t("autoExtractMemories")} hint={t("autoExtractHint")} value={values.autoExtractMemories}
           onValueChange={(autoExtractMemories) => edit({ autoExtractMemories })} />
+        <View style={{ padding: layout.compact ? 12 : 16 }}>
+          <BotAgentSettings theme={theme} hostId={host.id} data={data} config={values.memoryExtractorModel}
+            title={t("memoryExtractorModel")} defaultsHint={t("memoryExtractorModelHint")} unavailableHint={t("memoryModelUnavailable")}
+            onChange={(memoryExtractorModel) => edit({ memoryExtractorModel })} />
+        </View>
       </SettingsCard>
     </SettingsSection>
   </View>;
@@ -167,7 +178,7 @@ export function BotPluginSettings(props: PluginSurfaceProps & { mailInitially?: 
     <SettingsTabs theme={theme} accessibilityLabel={t("pluginSettings")} tabs={["pluginBasics", "connectApps"] as const}
       selected={mail ? "connectApps" : "pluginBasics"} label={t} onSelect={(value) => setMail(value === "connectApps")} />
     <View role="tabpanel" style={mail ? { display: "none" } : undefined}>
-      <GeneralSettings key={host.id} {...props} />
+      <GeneralSettings data={data} key={host.id} {...props} />
     </View>
     {mail && <View role="tabpanel" style={{ paddingBottom: 16 }}>
       <ConnectSettings key={host.id + String(mailInitially)} theme={theme} hostId={host.id} mailInitially={!!mailInitially} />
