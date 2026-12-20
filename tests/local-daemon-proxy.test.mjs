@@ -43,8 +43,13 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
     { name: "localhost", host: "127.0.0.1", reportedHost: "localhost" },
     { name: "wildcard", host: "127.0.0.1", reportedHost: "0.0.0.0" },
     { name: "Unix socket", path: join(home, "daemon.sock"), skip: process.platform === "win32" },
+    {
+      name: "owner IPC",
+      path: process.platform === "win32" ? `\\\\.\\pipe\\paseo-bots-test-${process.pid}` : join(home, "owner with spaces.sock"),
+      ownerIpc: true,
+    },
   ];
-  for (const { name, host, reportedHost = host, path, skip } of cases) {
+  for (const { name, host, reportedHost = host, path, ownerIpc, skip } of cases) {
     await t.test(name, { skip }, async (t) => {
       const server = createServer();
       const daemon = new WebSocketServer({ server, path: "/ws" });
@@ -66,7 +71,7 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
 
       // Exercise CLI discovery without reading the user's daemon status or credentials.
       const listen = path ? "unix://" + path : reportedHost + ":" + server.address().port;
-      const status = JSON.stringify({ listen });
+      const status = JSON.stringify(ownerIpc ? { ownerEndpoint: path, listen: "127.0.0.1:1" } : { listen });
       await writeFile(shim, process.platform === "win32" ? "@echo " + status + "\r\n"
         : "#!/bin/sh\nprintf '%s\\n' '" + status + "'\n", { mode: 0o700 });
 
@@ -78,7 +83,7 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
       }
       assert.equal(hellos.length, 1);
       assert.equal(hellos[0].type, "hello");
-      assert.deepEqual(hellos[0].auth, { kind: "localCredential", token: credential });
+      assert.deepEqual(hellos[0].auth, ownerIpc ? undefined : { kind: "localCredential", token: credential });
     });
   }
 });

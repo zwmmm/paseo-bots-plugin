@@ -6,14 +6,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createPaseoApi } from "@getpaseo/client";
 import { createHostClient } from "@getpaseo/client/node";
 import { execCommand } from "@getpaseo/plugin/server";
+import { createOwnerIpcClient } from "../server/schedules.ts";
 
 const daemonStatus = async (...args) =>
   JSON.parse((await execCommand("paseo", ["daemon", "status", ...args, "--json"])).stdout);
-const { listen, home } = await daemonStatus();
-const client = createHostClient(listen, {
+const daemonClient = async ({ listen, home, ownerEndpoint }) => (ownerEndpoint ? createOwnerIpcClient : createHostClient)(ownerEndpoint ?? listen, {
   clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
-  localCredential: async () => (await readFile(join(home, "local-credential"), "utf8")).trim(),
+  localCredential: ownerEndpoint ? undefined
+    : async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
 });
+const local = await daemonStatus();
+const { home } = local;
+const client = await daemonClient(local);
 const call = (input) => client.invokePluginRpc("personal-assistants", "assistants", input);
 const review = (input) => client.invokePluginRpc("personal-assistants", "assistant-reviews", input);
 const rpc = async (input) => {
@@ -54,10 +58,7 @@ async function smokeMissingPeerPlugin() {
 
 async function smokeRemoteProfiles(peerHome) {
   const host = await daemonStatus("--home", peerHome);
-  const peer = createHostClient(host.listen, {
-    clientId: randomUUID(), clientType: "cli", reconnect: { enabled: false },
-    localCredential: async () => (await readFile(join(peerHome, "local-credential"), "utf8")).trim(),
-  });
+  const peer = await daemonClient(host);
   const remoteIds = [];
   try {
     await peer.connect();

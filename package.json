@@ -30,11 +30,11 @@
     "@types/proxy-from-env": "^1.0.4",
     "@types/react": "~19.2.0",
     "@types/react-dom": "19.1.0",
+    "@types/ws": "^8.18.1",
     "@types/yauzl": "3.4.0",
     "react": "19.1.0",
     "react-native": "0.81.5",
     "typescript": "^5.9.3",
-    "ws": "^8.23.1",
     "zod": "^4.4.3"
   },
   "type": "module",
@@ -57,6 +57,7 @@
     "smol-toml": "1.9.0",
     "socks": "^2.8.11",
     "undici": "^6.29.2",
+    "ws": "^8.23.1",
     "yaml": "^2.9.1",
     "yauzl": "3.4.0"
   }
