@@ -12,7 +12,7 @@ function SelectValue({ style, ...props }: ComponentProps<typeof View>) {
   return <View {...props} style={[{ flex: 1, minWidth: 0 }, style]} />;
 }
 
-export function SelectTrigger({ style, children, iconColor, ...props }: Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
+function SelectTrigger({ style, children, iconColor, ...props }: Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
   style?: ViewStyle; iconColor: string; children?: ReactNode;
 }) {
   return <Pressable {...props} accessibilityRole="button" style={[row, style]}>
@@ -53,9 +53,13 @@ export type SelectProps<Value extends string> = {
   displayValue?: string; placeholder?: string; minPopupWidth?: number;
 };
 
-export function Select<Value extends string>({ theme, label, value, choices, onChange, disabled, expanded, onToggle, onClose,
-  controlRef, descriptionId, error, fillHeight, displayValue, placeholder, minPopupWidth,
-}: SelectProps<Value>) {
+type MultiSelectProps<Value extends string> = Omit<SelectProps<Value>, "value" | "onChange"> & {
+  multiple: true; value: readonly Value[]; onChange(value: Value[]): void; countLabel: string; closeLabel: string;
+};
+
+export function Select<Value extends string>(props: (SelectProps<Value> & { multiple?: false }) | MultiSelectProps<Value>) {
+  const { theme, label, value, choices, disabled, expanded, onToggle, onClose,
+    controlRef, descriptionId, error, fillHeight, displayValue, placeholder, minPopupWidth } = props;
   const { target } = useUiMetrics();
   const anchor = useRef<View>(null);
   const [focused, setFocused] = useState(false);
@@ -63,10 +67,14 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
   const inactive = disabled || options.length === 0;
   const visible = expanded && !inactive;
   const web = Platform.OS === "web";
-  const selectedLabel = displayValue ?? options.find((choice) => choice.value === value)?.label;
-  const showingPlaceholder = selectedLabel === undefined && !value;
-  const valueLabel = selectedLabel ?? (value || placeholder || "—");
-  const { frame } = useFieldStyle(theme, focused || visible, !!error);
+  const [overflow, setOverflow] = useState(false);
+  const selected = (item: Value) => props.multiple ? props.value.includes(item) : value === item;
+  const selectedLabel = displayValue ?? (props.multiple
+    ? props.value.map((item) => options.find((choice) => choice.value === item)?.label ?? item).join(", ") || undefined
+    : options.find((choice) => selected(choice.value))?.label);
+  const showingPlaceholder = selectedLabel === undefined && !value.length;
+  const valueLabel = selectedLabel ?? ((!props.multiple && props.value) || placeholder || "—");
+  const { frame, text } = useFieldStyle(theme, focused || visible, !!error);
   const setAnchor = useCallback((node: View | null) => {
     anchor.current = node;
     if (web && node) (node as unknown as HTMLElement).setAttribute("title", valueLabel);
@@ -88,17 +96,29 @@ export function Select<Value extends string>({ theme, label, value, choices, onC
       accessibilityState={{ expanded: visible, disabled: inactive }} disabled={inactive} onPress={onToggle}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={{ ...frame, flexGrow: fillHeight ? 1 : undefined, opacity: inactive ? 0.55 : 1 }}>
-      {line(valueLabel, showingPlaceholder)}
+      {props.multiple && value.length > 0 ? <SelectValue>
+        <View aria-hidden pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, opacity: 0 }}
+          onLayout={({ nativeEvent }) => setOverflow(nativeEvent.layout.height > text.lineHeight + 1)}>
+          <ModalText theme={theme} wrap>{valueLabel}</ModalText>
+        </View>
+        <ModalText theme={theme} numberOfLines={1}>{overflow ? props.countLabel : valueLabel}</ModalText>
+      </SelectValue> : line(valueLabel, showingPlaceholder)}
     </SelectTrigger>
     {visible && <SelectPopup anchor={anchor} id={popupId} label={label} theme={theme} onClose={onClose} minWidth={minPopupWidth}
-      desiredHeight={Math.min(180, options.length * target + 2)}>
+      multiple={props.multiple} closeLabel={props.multiple ? props.closeLabel : undefined}
+      desiredHeight={Math.min(props.multiple ? 320 : 180, options.length * target + 2)}>
       <SelectViewport>
         {options.map((item) =>
-          <SelectItem key={item.value} label={item.label} selected={value === item.value}
+          <SelectItem key={item.value} label={item.label} selected={selected(item.value)}
             minHeight={target} activeColor={theme.colors.surface1} indicatorColor={theme.colors.accent}
             onSelect={() => {
+              if (props.multiple) {
+                props.onChange(selected(item.value)
+                  ? props.value.filter((entry) => entry !== item.value) : [...props.value, item.value]);
+                return;
+              }
               if (web) (anchor.current as unknown as HTMLElement)?.focus({ preventScroll: true });
-              if (item.value !== value) onChange(item.value);
+              if (item.value !== value) props.onChange(item.value);
               onClose();
             }}>
             {line(item.label)}

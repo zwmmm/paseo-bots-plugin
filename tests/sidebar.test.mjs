@@ -1359,26 +1359,36 @@ test("Minutes shows its connection state under the name and its description belo
   client.clear();
 });
 
-test("GitHub event choices stay open, include creation and support both search languages", () => {
-  const { GitHubEventSelect, matchingEvents } = loadModule(resolve(import.meta.dirname, "../client/github-event-select"));
-  for (const query of ["议题评论", "Issue comment", "issue_comment"]) assert.deepEqual(matchingEvents(query), ["issue_comment"]);
+test("GitHub events use the shared multiselect and toggle without closing", () => {
+  const { GitHubEventSelect } = loadModule(resolve(import.meta.dirname, "../client/github-event-select"));
   let events = ["pull_request.opened"];
-  let open = "event";
   const render = () => renderToStaticMarkup(createElement(GitHubEventSelect, {
-    theme, t: translator, events, narrow: true, open, setOpen: (value) => { open = value; },
+    theme, t: translator, events, narrow: true, open: "event", setOpen: assert.fail,
     onChange: (value) => { events = value; },
   }));
-  render();
+  assert.match(render(), /role="listbox"[^>]*aria-multiselectable="true"/);
   pressHandlers.get("github_issues")();
   assert.deepEqual(events, ["pull_request.opened", "issues", "issues.opened"]);
-  assert.match(render(), /eventPr.*eventIssue/);
-  pressHandlers.get("githubClear")();
+  assert.match(render(), /aria-label="eventIssue" aria-selected="true"/);
+  pressHandlers.get("eventIssue")();
+  assert.deepEqual(events, ["pull_request.opened"]);
+  render();
+  pressHandlers.get("eventPr")();
   assert.deepEqual(events, []);
-  pressHandlers.get("githubAll")();
-  assert.equal(events.length, 58);
-  assert.equal(open, "event");
-  pressHandlers.get("githubDone")();
-  assert.equal(open, undefined);
+  assert.match(render(), /githubChoose/);
+});
+
+test("the shared single select still closes on selection", () => {
+  const { Select } = loadModule(resolve(import.meta.dirname, "../client/rnr/select"));
+  const calls = [];
+  const html = renderToStaticMarkup(createElement(Select, {
+    theme, label: "Source", value: "github", expanded: true,
+    choices: [{ value: "github", label: "GitHub" }, { value: "webhook", label: "Webhook" }],
+    onChange: (value) => calls.push(value), onClose: () => calls.push("close"),
+  }));
+  assert.doesNotMatch(html, /aria-multiselectable/);
+  pressHandlers.get("Webhook")();
+  assert.deepEqual(calls, ["webhook", "close"]);
 });
 
 test("event editor and chat show the same choices and connection actions are independent", () => {
