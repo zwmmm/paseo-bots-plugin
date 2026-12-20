@@ -27,6 +27,7 @@ type PopupProps = {
   desiredHeight: number;
   minWidth?: number;
   menu?: boolean;
+  dialog?: boolean;
   onClose(): void;
   children: ReactNode;
 };
@@ -35,7 +36,7 @@ export function SelectPopup(props: PopupProps) {
   return Platform.OS === "web" ? <WebPopup {...props} /> : <NativePopup {...props} />;
 }
 
-function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onClose, children }: PopupProps) {
+function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, dialog, onClose, children }: PopupProps) {
   const popup = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const modalDismiss = useContext(ModalDismiss);
@@ -64,7 +65,8 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onC
       if (rect.bottom > bounds.bottom) panel.scrollTop += rect.bottom - bounds.bottom;
       else if (rect.top < bounds.top) panel.scrollTop -= bounds.top - rect.top;
     }
-    focusOption(options().find((option) => option.getAttribute("aria-selected") === "true") ?? options()[0]);
+    if (dialog) panel.querySelector("input")?.focus();
+    else focusOption(options().find((option) => option.getAttribute("aria-selected") === "true") ?? options()[0]);
 
     function dismiss(event: Event) {
       const target = event.target as Node;
@@ -87,7 +89,7 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onC
         dismissAndRestoreFocus();
         return;
       }
-      if (!panel.contains(doc.activeElement)) return;
+      if (dialog || !panel.contains(doc.activeElement)) return;
       const items = options();
       const index = items.indexOf(doc.activeElement as HTMLElement);
       if (event.key === " " && index >= 0) {
@@ -121,9 +123,9 @@ function WebPopup({ anchor, id, label, theme, desiredHeight, minWidth, menu, onC
       win.removeEventListener("keydown", keyboard, true);
       panel.hidePopover();
     };
-  }, [anchor, desiredHeight, minWidth, menu, modalDismiss]);
+  }, [anchor, desiredHeight, minWidth, menu, dialog, modalDismiss]);
 
-  return <div ref={popup} id={id} popover="manual" role={menu ? "menu" : "listbox"} aria-label={label} style={{
+  return <div ref={popup} id={id} popover="manual" role={dialog ? "dialog" : menu ? "menu" : "listbox"} aria-label={label} style={{
     position: "fixed", inset: "auto", margin: 0, padding: 0, boxSizing: "border-box", overflowY: "auto",
     overscrollBehavior: "contain", border: `1px solid ${theme.colors.border}`, borderRadius: 6, backgroundColor: theme.colors.surface0,
   }}>{children}</div>;

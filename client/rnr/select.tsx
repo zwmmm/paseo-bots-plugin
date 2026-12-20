@@ -12,7 +12,7 @@ function SelectValue({ style, ...props }: ComponentProps<typeof View>) {
   return <View {...props} style={[{ flex: 1, minWidth: 0 }, style]} />;
 }
 
-function SelectTrigger({ style, children, iconColor, ...props }: Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
+export function SelectTrigger({ style, children, iconColor, ...props }: Omit<ComponentProps<typeof Pressable>, "style" | "children"> & {
   style?: ViewStyle; iconColor: string; children?: ReactNode;
 }) {
   return <Pressable {...props} accessibilityRole="button" style={[row, style]}>

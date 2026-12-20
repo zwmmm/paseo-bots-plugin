@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
 import type { MailSnapshot, MailTrigger } from "../shared/mail.ts";
 import { join } from "node:path";
-import type { EventTask, EventTaskMutation } from "../shared/event-tasks.ts";
+import { githubTrigger, type EventTask, type EventTaskMutation } from "../shared/event-tasks.ts";
 import { createJsonStore, readJson, writeJson } from "./json-file.ts";
 
 export type MailCursor = { kind: "imap"; validity: string; uid: number } |
@@ -33,6 +33,7 @@ export type EventRun = {
 type State = { tasks: StoredTask[]; runs: Record<string, EventRun | null>; mailSeen?: Record<string, true>; mailUnknown?: Record<string, { at: string; message: string }> };
 
 function publicTask({ botId: _bot, secret: _secret, mailCursor: _cursor, mailIdentity: _identity, ...task }: StoredTask): EventTask {
+  if (task.trigger.source === "github") task.trigger = githubTrigger.parse(task.trigger);
   return task;
 }
 
@@ -59,8 +60,7 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
     const hash = (value: string) => deliveryKey(task.id, value);
     const key = hash(delivery);
     const signedKey = event && "signed:" + hash(event.key);
-    // The delivery header is outside the GitHub signature. The signed object's
-    // creation identifies the same event even when that header changes.
+    // The delivery header is outside the GitHub signature. Also check the signed identity.
     if (Object.hasOwn(state.runs, key) || (signedKey && Object.hasOwn(state.runs, signedKey))) return false;
     if (signedKey) state.runs[signedKey] = null;
     state.runs[key] = {
@@ -116,7 +116,9 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
               const next = change.task.trigger;
               const sameMailFolder = isMail(task) && next.source === "email" &&
                 task.trigger.connectionId === next.connectionId && task.trigger.folder === next.folder;
-              if (!sameMailFolder) {
+              const sameRepository = task.trigger.source === "github" && next.source === "github" &&
+                task.trigger.repository === next.repository;
+              if (!sameMailFolder && !sameRepository) {
                 delete task.receivedAt;
                 delete task.mailIdentity;
                 discard(state, task.id);

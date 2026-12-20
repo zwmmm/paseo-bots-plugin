@@ -273,8 +273,8 @@ export function Button({ theme, label, onPress, icon, primary, danger, disabled,
   </>;
 }
 
-export function TextAction({ theme, label, onPress, accessibleLabel, underline, disabled, busy }: {
-  theme: Theme; label: string; onPress(): void; accessibleLabel?: string; underline?: boolean; disabled?: boolean; busy?: boolean;
+export function TextAction({ theme, label, onPress, accessibleLabel, underline, caption, disabled, busy }: {
+  theme: Theme; label: string; onPress(): void; accessibleLabel?: string; underline?: boolean; caption?: boolean; disabled?: boolean; busy?: boolean;
 }) {
   const { colors } = theme;
   const { target, fontFamily, fontSize } = useUiMetrics();
@@ -288,7 +288,7 @@ export function TextAction({ theme, label, onPress, accessibleLabel, underline, 
       opacity: disabled && !busy ? .5 : pressed ? .7 : 1, ...(Platform.OS === "web" && { outlineColor: colors.accent }),
     })}>
     {busy && <ActivityIndicator size={14} color={colors.accent} />}
-    <Text style={{ color: busy ? colors.foregroundMuted : colors.accent, fontFamily, fontSize, textDecorationLine: underline || focused ? "underline" : "none" }}>{label}</Text>
+    <Text style={{ color: busy ? colors.foregroundMuted : colors.accent, fontFamily, fontSize: caption ? Math.max(10, fontSize - 2) : fontSize, textDecorationLine: underline || focused ? "underline" : "none" }}>{label}</Text>
   </RnrButton>;
 }
 
@@ -611,10 +611,21 @@ export function Disclosure({ theme, title, icon, summary, summaryError, compactS
   </Collapsible>;
 }
 
-export function CollectionRow({ theme, index, title, body, meta, pinned, strong, editLabel, onEdit, leading, trailing, tooltip }: {
+export function CollectionRow({ theme, index, title, body, meta, pinned, strong, editLabel, onEdit, leading, metaAction, tooltip }: {
   theme: Theme; index: number; title: string; body?: string; meta: ReactNode; pinned?: boolean; strong?: boolean;
-  editLabel: string; onEdit(): void; leading?: ReactNode; trailing?: ReactNode; tooltip?: boolean;
+  editLabel: string; onEdit(): void; leading?: ReactNode; metaAction?: ReactNode; tooltip?: boolean;
 }) {
+  if (metaAction) return <View style={{ ...row, paddingVertical: 8, paddingHorizontal: 8,
+    borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.colors.border }}>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <ModalText theme={theme} strong={strong} numberOfLines={2} wrap>{title}</ModalText>
+      <View style={{ ...wrapRow, rowGap: 0 }}>
+        <View style={{ maxWidth: "100%" }}><Muted theme={theme}>{meta} ·</Muted></View>
+        {metaAction}
+      </View>
+    </View>
+    <Button theme={theme} quiet iconOnly icon="Pencil" label={editLabel} onPress={onEdit} />
+  </View>;
   return <View style={{ ...row, borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.colors.border }}>
     <RnrButton accessibilityLabel={editLabel} onPress={onEdit}
       ref={tooltip && Platform.OS === "web"
@@ -634,7 +645,6 @@ export function CollectionRow({ theme, index, title, body, meta, pinned, strong,
       </View>
       <Icon name="Pencil" size={14} color={theme.colors.foregroundMuted} />
     </RnrButton>
-    {trailing}
   </View>;
 }
 

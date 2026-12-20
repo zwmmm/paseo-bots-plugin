@@ -1,12 +1,21 @@
 import { z } from "zod";
 import { eventAgent } from "./agent-selection.ts";
 import { mailTrigger } from "./mail.ts";
+import { githubChoices, normalizeChoices } from "./github-events.ts";
+
+const repository = z.string().trim().max(200).regex(/^[\w.-]+\/[\w.-]+$/).transform((value) => value.toLowerCase());
+export const githubTrigger = z.object({
+  source: z.literal("github"), repository,
+  events: z.array(z.enum(githubChoices)).nonempty().optional(),
+  event: z.enum(["pull_request", "issues"]).optional(),
+}).refine(({ event, events }) => !!event !== !!events).transform(({ source, repository, events, event }) => ({
+  source, repository, events: normalizeChoices(events ?? [event === "issues" ? "issues.opened" : "pull_request.opened"]),
+}));
 
 export const eventTrigger = z.discriminatedUnion("source", [
   mailTrigger,
   z.object({ source: z.literal("webhook"), event: z.literal("request") }),
-  z.object({ source: z.literal("github"), event: z.enum(["pull_request", "issues"]),
-    repository: z.string().trim().max(200).regex(/^[\w.-]+\/[\w.-]+$/).transform((value) => value.toLowerCase()) }),
+  githubTrigger,
   z.object({ source: z.literal("paseo"), event: z.literal("turn_finished") }),
 ]);
 export const eventTaskConfig = z.object({
@@ -36,7 +45,8 @@ export const eventConnection = z.object({ url: z.string(), secret: z.string(), l
 export const eventSources = [
   { source: "email", events: ["message_received"], requiredFields: [], setup: "prepare_mail_event" },
   { source: "webhook", events: ["request"], requiredFields: [] },
-  { source: "github", events: ["pull_request", "issues"], requiredFields: ["repository"] },
+  { source: "github", events: githubChoices, requiredFields: ["repository", "events"],
+    selection: "Pass a nonempty events array. issues and pull_request include all actions. Use issues.opened and pull_request.opened for creation only." },
   { source: "paseo", events: ["turn_finished"], requiredFields: [], scope: "current_bot_chat" },
 ] as const;
 
