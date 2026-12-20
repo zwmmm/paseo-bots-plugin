@@ -2,6 +2,8 @@ import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } fro
 import { useQuery } from "@tanstack/react-query";
 import { copyText, Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, View } from "react-native";
+import { GitHubEventSelect, githubNames } from "./github-event-select";
+import type { GitHubChoice } from "../shared/github-events";
 import type { MailTrigger } from "../shared/mail";
 import { filterDescription, filterSummary, MailboxFields, mailboxLabel, MailFilterEditor, MailPreview, mailStatusLabel, useMail, useMailFilterEditor, useMailPreview } from "./mail-settings";
 import type { BotAgentConfig } from "../shared/bots";
@@ -14,13 +16,15 @@ import { ActionBar, Button, CollectionRow, Disclosure, FormCard, TextAction, Con
 type Trigger = EventTaskConfig["trigger"];
 type Props = { id: string; hostId?: string; theme: Theme; data: AssistantData };
 export const eventSourceLabel = { webhook: "eventWebhook", github: "eventGitHub", paseo: "eventPaseo", email: "mailSource" } as const;
-export const eventLabel = { request: "eventRequest", pull_request: "eventPr", issues: "eventIssue", turn_finished: "eventTurn", message_received: "mailReceived" } as const;
-const sourceEvents = {
-  webhook: ["request"], github: ["pull_request", "issues"], paseo: ["turn_finished"], email: ["message_received"],
-} as const;
+const eventLabel = { request: "eventRequest", turn_finished: "eventTurn", message_received: "mailReceived" } as const;
+const sourceEvents = { webhook: "request", paseo: "turn_finished", email: "message_received" } as const;
+
+export function eventNames(trigger: Trigger, t: AssistantData["t"]) {
+  return trigger.source === "github" ? githubNames(trigger.events, t) : t(eventLabel[trigger.event]);
+}
 
 export function eventTriggerLabel(trigger: Trigger, t: AssistantData["t"]) {
-  return [t(eventSourceLabel[trigger.source]), "repository" in trigger && trigger.repository, t(eventLabel[trigger.event])].filter(Boolean).join(" · ");
+  return [t(eventSourceLabel[trigger.source]), "repository" in trigger && trigger.repository, eventNames(trigger, t)].filter(Boolean).join(" · ");
 }
 
 function status(task: EventTask) {
@@ -73,10 +77,10 @@ export function EventTaskList(props: Props & { onEdit(task?: EventTask): void; o
         const state = task.enabled && !task.blocked && (mailboxMissing || mailbox?.status === "reauthorize") ? "mailReauthorize"
           : task.enabled && !task.blocked && mailbox?.status === "reconnecting" ? "mailReconnecting" : status(task);
         const connect = (trigger.source === "webhook" || trigger.source === "github") &&
-          <TextAction theme={theme} underline label={t("eventConnect")} accessibleLabel={accessibleTitle + " · " + t("eventConnect")} onPress={() => onConnect(task.id)} />;
+          <TextAction theme={theme} caption underline label={t("eventConnect")} accessibleLabel={accessibleTitle + " · " + t("eventConnect")} onPress={() => onConnect(task.id)} />;
         return <CollectionRow key={task.id} {...{ theme, title, index }} body={details} strong
           meta={["profileId" in task.agent ? profiles?.find(({ id }) => "profileId" in task.agent && id === task.agent.profileId)?.name ?? task.agent.profileId : providerLabel(task.agent.provider) + " · " + task.agent.model, t(state)].join(" · ")}
-          editLabel={t("edit") + " · " + accessibleTitle} onEdit={() => onEdit(task)} trailing={connect} />;
+          editLabel={t("edit") + " · " + accessibleTitle} onEdit={() => onEdit(task)} metaAction={connect} />;
       })}</View>}
   </View>;
 }
@@ -169,7 +173,7 @@ export function EventTaskEditor(props: Props & {
   const [restored] = useState(() => suspendedMailEvent(hostId ?? "", id));
   const trigger = task?.trigger;
   const [source, setSource] = useState<Trigger["source"]>(restored ? "email" : trigger?.source ?? "webhook");
-  const [event, setEvent] = useState<Trigger["event"]>(restored ? "message_received" : trigger?.event ?? "request");
+  const [events, setEvents] = useState<GitHubChoice[]>(trigger?.source === "github" ? trigger.events : []);
   const [repository, setRepository] = useState(trigger?.source === "github" ? trigger.repository : "");
   const [prompt, setPrompt] = useState(restored?.prompt ?? task?.prompt ?? "");
   const email = trigger?.source === "email" ? trigger : undefined;
@@ -200,7 +204,8 @@ export function EventTaskEditor(props: Props & {
   const repositoryHint = useId();
   const layout = { theme, open, setOpen, narrow };
   const runtime = useEventAgentOptions(data, hostId, id, choice, true);
-  const validTrigger = eventTrigger.safeParse(source === "email" ? emailDraft : { source, event, repository });
+  const validTrigger = eventTrigger.safeParse(source === "email" ? emailDraft : source === "github"
+    ? { source, events, repository } : { source, event: sourceEvents[source] });
   const saved = task && { id: task.id, revision: task.revision };
 
   function suspend() {
@@ -248,14 +253,15 @@ export function EventTaskEditor(props: Props & {
       <FieldRow narrow={narrow}>
         <Select {...layout} fieldKey="source" label={t("eventSource")} value={source} disabled={pending}
           options={(Object.keys(eventSourceLabel) as Trigger["source"][]).map((value) => ({ value, label: t(eventSourceLabel[value]) }))}
-          onChange={(value) => { setError(""); setSource(value); setEvent(sourceEvents[value][0]); }} />
-        <Select<Trigger["event"]> {...layout} fieldKey="event" label={t("eventType")} value={event} disabled={pending || source !== "github"}
-          options={sourceEvents[source].map((value) => ({ value, label: t(eventLabel[value]) }))} onChange={setEvent} />
+          onChange={(value) => { setError(""); setSource(value); }} />
+        {source === "github" ? <GitHubEventSelect {...layout} {...{ t, events }} onChange={setEvents} disabled={pending} />
+          : <Select {...layout} fieldKey="event" label={t("eventType")} value={sourceEvents[source]} disabled
+            options={[{ value: sourceEvents[source], label: t(eventLabel[sourceEvents[source]]) }]} onChange={() => {}} />}
       </FieldRow>
       {source === "github" && <View style={{ gap: 8 }}>
         <Field theme={theme} label={t("eventRepository")} value={repository} onChangeText={setRepository}
           placeholder={t("eventRepositoryPlaceholder")} describedBy={repositoryHint}
-          error={attempted && !validTrigger.success ? t("eventRepositoryInvalid") : undefined}
+          error={attempted && validTrigger.error?.issues.some(({ path }) => path.includes("repository")) ? t("eventRepositoryInvalid") : undefined}
           editable={!pending} maxLength={200} code />
         <View nativeID={repositoryHint}><Muted theme={theme}>{t("eventRepositoryHint")}</Muted></View>
       </View>}
@@ -308,7 +314,7 @@ export function EventTaskEditor(props: Props & {
         }} />}
       <Button theme={theme} quiet label={t("cancel")} disabled={pending} onPress={onClose} />
       {(source !== "email" || sameStoredMailbox || mail.connections.some(({ folders }) => folders.length)) &&
-        <Button theme={theme} primary label={t(source === "email" && !saved ? "mailSaveEnable" : "save")} disabled={pending}
+        <Button theme={theme} primary label={t(source === "email" && !saved ? "mailSaveEnable" : "save")} disabled={pending || (source === "github" && !events.length)}
           busy={action === "create_event_task" || action === "update_event_task"} onPress={save} />}
     </ActionBar>
     </View>
@@ -429,7 +435,7 @@ export function EventConnectionSettings(props: Props & { taskId: string; onClose
         borderRadius: 8, backgroundColor: theme.colors.surface2,
       }}>
         <ReadField theme={theme} label={t("eventConnectionType")}>
-          <ModalText theme={theme} strong>{t(eventLabel[task.trigger.event])}</ModalText>
+          <ModalText theme={theme} strong>{eventNames(task.trigger, t)}</ModalText>
         </ReadField>
         {github && <ReadField theme={theme} label={t("eventRepository")}>
           <ModalText theme={theme} strong>{github.repository}</ModalText>
