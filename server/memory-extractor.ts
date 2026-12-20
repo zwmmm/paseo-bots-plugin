@@ -1,7 +1,7 @@
 import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { memUpsertInput } from "../shared/bots.ts";
-import { selectAgentConfig } from "./agent-config.ts";
+import { memUpsertInput, type BotAgentConfig } from "../shared/bots.ts";
+import { resolveAgentSelection, selectAgentConfig } from "./agent-config.ts";
 import type { createMemoryStore } from "./memory.ts";
 
 export const EXTRACTOR_METADATA_KEY = "personal-assistants.memory-extractor";
@@ -40,16 +40,17 @@ function itemText(item: { type?: string; text?: string }) {
 }
 
 export async function extractTurnMemories(input: {
-  paseo: Pick<PaseoApi, "providers" | "agents" | "workspaces">;
+  paseo: Pick<PaseoApi, "config" | "providers" | "agents" | "workspaces">;
   memory: ReturnType<typeof createMemoryStore>;
   botId: string;
   agentId: string;
   workspaceId: string;
   cwd: string;
   turnId: string;
+  memoryExtractorModel?: BotAgentConfig | null;
   botExists?: () => Promise<boolean>;
 }): Promise<boolean> {
-  const { paseo, memory, botId, agentId, workspaceId, cwd, turnId, botExists } = input;
+  const { paseo, memory, botId, agentId, workspaceId, cwd, turnId, memoryExtractorModel, botExists } = input;
   const agentRef = paseo.agents?.ref?.(agentId);
   if (!agentRef?.timeline?.refetch) return false;
 
@@ -80,7 +81,13 @@ export async function extractTurnMemories(input: {
 
   const existing = (await memory.search(botId, { query: userText.slice(0, 300), limit: 5, detailLevel: "l1" })).results;
   const preLlmRevisions = new Map(existing.map((item) => [item.id, item.revision]));
-  const config = await selectAgentConfig(paseo.providers, cwd);
+  const config = memoryExtractorModel
+    ? await resolveAgentSelection(paseo, cwd, memoryExtractorModel).catch(() => null)
+    : await selectAgentConfig(paseo.providers, cwd);
+  if (!config) {
+    console.warn("Memory extraction skipped: selected configuration unavailable");
+    return false;
+  }
   const helper = await paseo.workspaces.ref(workspaceId).agents.create({
     config,
     background: true,
