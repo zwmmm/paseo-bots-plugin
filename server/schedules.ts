@@ -44,7 +44,15 @@ async function localEndpoint(home: string) {
     if (error.code !== "ENOENT" || process.platform !== "darwin") throw error;
     return execCommand("/Applications/Paseo.app/Contents/Resources/bin/paseo", args, options);
   });
-  const status = JSON.parse(stdout) as { listen?: unknown };
+  const status = JSON.parse(stdout) as { listen?: unknown; ownerEndpoint?: unknown };
+  if (status.ownerEndpoint != null) {
+    const endpoint = status.ownerEndpoint;
+    if (typeof endpoint !== "string" ||
+        !(process.platform === "win32" ? endpoint.startsWith("\\\\.\\pipe\\") : endpoint.startsWith("/"))) {
+      throw new Error("SCHEDULE_HOST_UNAVAILABLE");
+    }
+    return { connection: endpoint, ownerIpc: true };
+  }
   if (typeof status.listen !== "string") throw new Error("SCHEDULE_HOST_UNAVAILABLE");
   let connection = status.listen;
   if (/^(0\.0\.0\.0|localhost):\d+$/.test(connection)) connection = connection.replace(/^[^:]+/, "127.0.0.1");
@@ -52,21 +60,22 @@ async function localEndpoint(home: string) {
       !(connection.startsWith("unix://") && connection.slice(7).startsWith(home + "/"))) {
     throw new Error("SCHEDULE_HOST_UNAVAILABLE");
   }
-  return connection;
+  return { connection, ownerIpc: false };
 }
 
 export function localDaemon(home: string) {
-  let endpoint: Promise<string> | undefined;
+  let endpoint: ReturnType<typeof localEndpoint> | undefined;
   async function connect() {
     endpoint ??= localEndpoint(home);
     const address = endpoint;
     let client: Client | undefined;
     try {
-      // Discovery only accepts same-machine endpoints. Send local credentials directly.
-      client = createHostClient(await address, {
+      const { connection, ownerIpc } = await address;
+      client = createHostClient(connection, {
         clientId: randomUUID(), clientType: "cli", appVersion: "0.17.5", connectTimeoutMs: 8_000,
         reconnect: { enabled: false },
-        localCredential: async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
+        localCredential: ownerIpc ? undefined
+          : async () => (await readFile(join(home, "local-credential"), "utf8").catch(() => "")).trim() || undefined,
       });
       await client.connect();
       return client;
