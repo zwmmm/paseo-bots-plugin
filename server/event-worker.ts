@@ -13,7 +13,7 @@ type WorkerOptions = {
   cancel(agentId: string): Promise<void>;
   bot(botId: string): Promise<{ chatId: string | null; cwd: string; name: string } | undefined>;
   workspace(paseo: PaseoApi, cwd: string): Promise<string>;
-  config(paseo: PaseoApi, cwd: string, agent: EventRun["agent"]): Promise<PaseoAgentConfig>;
+  config(paseo: PaseoApi, cwd: string, agent: EventTask["agent"]): Promise<PaseoAgentConfig>;
   redactError?(botId: string, message: string): Promise<string>;
   report(run: EventRun): Promise<boolean>;
   notify(botId: string): void;
@@ -43,7 +43,7 @@ export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, work
     }
     let selected;
     try {
-      selected = await config(paseo, owner.cwd, run.agent);
+      selected = run.dispatch ? run.agent : await config(paseo, owner.cwd, run.agent);
     } catch (error) {
       const blocked = unavailable(error);
       if (!blocked) throw error;
@@ -67,7 +67,7 @@ export function createEventWorker({ tasks, signal, withDaemon, cancel, bot, work
         paseo.workspaces.ref(workspaceId).agents.create({
           agentId: run.id, idempotencyKey: "bot-event:" + run.id,
           clientMessageId: run.messageId, background: true, config: selected,
-          title: owner.name, prompt: run.prompt, metadata: { [EVENT_RUN_KEY]: run.id },
+          title: run.dispatch?.title ?? owner.name, prompt: run.prompt, metadata: { [EVENT_RUN_KEY]: run.id },
           onEvent: ({ phase, error, outcomeUnknown }) => {
             if (phase === "failed" && !outcomeUnknown) rejection = error ?? "";
           },

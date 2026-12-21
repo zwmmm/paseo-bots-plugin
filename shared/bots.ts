@@ -103,6 +103,7 @@ const skill = z.object({
   url: z.string().optional(), revision: z.string().optional(), canRestore: z.boolean().optional(),
 });
 export const scheduledResult = z.object({
+  dispatch: z.object({ id: z.uuid(), sourceUrl: z.url({ protocol: /^https$/ }).optional() }).optional(),
   hubUrl: z.url().optional(),
   name: z.string().nullable(), text: z.string(), state: z.enum(["completed", "failed", "permission"]),
   startedAt: z.iso.datetime({ offset: true }).optional(),

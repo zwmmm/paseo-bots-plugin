@@ -1,4 +1,5 @@
 import type { MailTarget } from "./mail-attachments.ts";
+import type { PaseoAgentConfig } from "@getpaseo/client";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
 import type { MailSnapshot, MailTrigger } from "../shared/mail.ts";
@@ -17,9 +18,10 @@ const snapshotLifetime = 7 * 24 * 60 * 60_000;
 type ExternalEvent = { key: string; context: string };
 export const EVENT_RUN_KEY = "personal-assistants.event-run";
 type EventTurnOutcome = { turnId: string; result: "completed" | "failed"; failure?: string };
+type Dispatch = { title: string; sourceUrl?: string };
 export type EventRun = {
-  id: string; botId: string; taskId: string; revision: number; chatId?: string;
-  agent: EventTask["agent"]; prompt: string; messageId: string; createdAt: string;
+  id: string; botId: string; chatId?: string;
+  prompt: string; messageId: string; createdAt: string;
   phase: "queued" | "starting" | "running" | "finished";
   startedAt?: string;
   permission?: true;
@@ -28,8 +30,11 @@ export type EventRun = {
   turnId?: string;
   failure?: string;
   turnOutcomes?: EventTurnOutcome[];
-  mail?: Pick<MailTrigger, "connectionId" | "folder" | "forward">;
-};
+} & (
+  | { dispatch: Dispatch; agent: PaseoAgentConfig; taskId?: never; revision?: never; mail?: never }
+  | { dispatch?: never; taskId: string; revision: number; agent: EventTask["agent"];
+      mail?: Pick<MailTrigger, "connectionId" | "folder" | "forward"> }
+);
 type State = { tasks: StoredTask[]; runs: Record<string, EventRun | null>; mailSeen?: Record<string, true>; mailUnknown?: Record<string, { at: string; message: string }> };
 
 function publicTask({ botId: _bot, secret: _secret, mailCursor: _cursor, mailIdentity: _identity, ...task }: StoredTask): EventTask {
@@ -82,7 +87,23 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
     if (run) onActivityChange?.();
     return run;
   }
+  function discardDispatches(state: State, botId: string) {
+    let changed;
+    for (const [key, run] of Object.entries(state.runs)) {
+      if (run?.dispatch && run.botId === botId && run.phase === "queued") {
+        delete state.runs[key];
+        changed = true;
+      }
+    }
+    return changed;
+  }
   return {
+    dispatch: (botId: string, prompt: string, agent: PaseoAgentConfig, dispatch: Dispatch) => mutate((state) => {
+      const id = randomUUID();
+      state.runs[id] = { id, botId, prompt, agent, dispatch, phase: "queued", messageId: randomUUID(), createdAt: new Date().toISOString() };
+      return id;
+    }),
+    discardDispatches: (botId: string) => mutate((state) => discardDispatches(state, botId)),
     hasExternal: async () => (await read()).tasks.some(({ trigger }) => isHttp(trigger)),
     list: async (botId: string) => (await read()).tasks.filter((task) => task.botId === botId).map(publicTask),
     get: async (botId: string, id: string, revision?: number) => publicTask(owned(await read(), botId, id, revision)),
@@ -144,7 +165,7 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
     },
     removeBot: (botId: string) => mutate((state) => {
       const tasks = state.tasks.filter((task) => task.botId === botId);
-      if (!tasks.length) return;
+      if (!discardDispatches(state, botId) && !tasks.length) return;
       for (const task of tasks) discard(state, task.id);
       state.tasks = state.tasks.filter((task) => task.botId !== botId);
       return true;
@@ -307,7 +328,8 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
     reported: (id: string) => mutate((state) => {
       const entry = Object.entries(state.runs).find(([, run]) => run?.id === id && run.phase === "finished");
       if (!entry) return;
-      state.runs[entry[0]] = null;
+      if (entry[1]?.dispatch) delete state.runs[entry[0]];
+      else state.runs[entry[0]] = null;
       return true;
     }),
   };
