@@ -36,12 +36,13 @@ function ResultCard({ theme, data, divider, actions, children }: {
   const time = startedAt && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt));
   const status = state === "completed" ? "scheduleRunSucceeded" : state === "failed" ? "scheduleRunFailed"
     : data.permissionStopped ? "scheduleRunPermission" : "schedulePermissionRequested";
-  const testID = eventTaskId ? "bot-event-run-receipt" : undefined;
+  const testID = eventTaskId || data.dispatch ? "bot-event-run-receipt" : undefined;
   const color = state === "completed" ? theme.colors.statusSuccess
     : state === "permission" ? theme.colors.statusWarning : theme.colors.statusDanger;
-  const hub = hubUrl && <Button theme={theme} label={t("hubRunLink")} icon="ExternalLink"
-    onPress={() => void Linking.openURL(hubUrl).catch(() => undefined)} />;
-  return <Card testID={testID} accessibilityLiveRegion={eventTaskId ? "polite" : undefined}
+  const url = data.dispatch?.sourceUrl ?? hubUrl;
+  const source = url && <Button theme={theme} label={t(data.dispatch ? "dispatchSourceLink" : "hubRunLink")} icon="ExternalLink"
+    onPress={() => void Linking.openURL(url).catch(() => undefined)} />;
+  return <Card testID={testID} accessibilityLiveRegion={testID ? "polite" : undefined}
     onLayout={({ nativeEvent }) => setWide(nativeEvent.layout.width >= 440)}
     style={{ borderRadius: 12, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface0, padding: wide ? 16 : 12 }}>
     <View testID={testID && testID + "-title"}
@@ -58,9 +59,9 @@ function ResultCard({ theme, data, divider, actions, children }: {
         style={{ position: "absolute", top: 0, start: 0, end: 0, borderTopWidth: 1, borderTopColor: theme.colors.border }} />}
       {children}
     </View>}
-    {(time || actions || hub) && <ActionBar testID={testID && testID + "-action"}
+    {(time || actions || source) && <ActionBar testID={testID && testID + "-action"}
       leading={time && <ModalText theme={theme} muted size="caption">{time}</ModalText>}>
-      {(actions || hub) && <>{actions}{hub}</>}
+      {(actions || source) && <>{source}{actions}</>}
     </ActionBar>}
   </Card>;
 }
@@ -75,7 +76,8 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const childDismiss = useRef<(() => void) | null>(null);
-  const { botId, scheduleId, eventTaskId, runAgentId, permissionStopped } = data;
+  const { botId, scheduleId, eventTaskId, runAgentId } = data;
+  const showFuturePermissions = data.permissionStopped && !data.dispatch;
   const snapshot = useQuery({
     queryKey: ["mail-snapshot", hostId, botId, data.mailSnapshotId], retry: false, gcTime: 0,
     enabled: connected && mailOpen && !!botId && !!data.mailSnapshotId,
@@ -91,38 +93,38 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   });
   const sendStatuses = delivery.data?.length ? delivery.data : data.mailSendStatuses;
   const noSubmission = data.mailForwardExpected && !sendStatuses?.length;
-  const permission = data.state === "permission";
-  const repairEvent = Boolean(eventTaskId && !permission && !runAgentId);
+  const editPermissions = data.state === "permission" && !data.dispatch;
+  const repairEvent = Boolean(eventTaskId && !editPermissions && !runAgentId);
   const completed = data.state === "completed";
   const runs = useQuery({
-    queryKey: ["schedule-run-agent", hostId, runAgentId], enabled: connected && !permission && Boolean(runAgentId), retry: false,
+    queryKey: ["schedule-run-agent", hostId, runAgentId], enabled: connected && !editPermissions && Boolean(runAgentId), retry: false,
     queryFn: async () => (await paseo.agents.ref(runAgentId!).refresh())?.agent ?? null,
   });
   const tasks = useQuery({
-    queryKey: ["assistants", botId, "tasks", hostId], enabled: connected && permission && Boolean(botId && scheduleId), retry: false,
+    queryKey: ["assistants", botId, "tasks", hostId], enabled: connected && editPermissions && Boolean(botId && scheduleId), retry: false,
     queryFn: () => assistant.call({ op: "tasks", id: botId!, hostId, change: { action: "list" } }),
   });
   const findTask = (entries = tasks.data?.tasks) => entries?.find((task) => task.id === scheduleId && task.status !== "completed");
-  const eventTasks = useEventTasks({ data: assistant, id: botId ?? "", hostId }, connected && (permission || repairEvent) && Boolean(botId && eventTaskId));
+  const eventTasks = useEventTasks({ data: assistant, id: botId ?? "", hostId }, connected && (editPermissions || repairEvent) && Boolean(botId && eventTaskId));
   const task = eventTaskId ? eventTasks.data?.find(({ id }) => id === eventTaskId) : tasks.isSuccess ? findTask() : undefined;
-  const action = connected && (permission || repairEvent ? botId && task?.agent : runAgentId && runs.isSuccess && runs.data);
+  const action = connected && (editPermissions || repairEvent ? botId && task?.agent : runAgentId && runs.isSuccess && runs.data);
   const detail = data.text.trim();
   const diagnostic = detail === "MCP_PROVIDER_UNSUPPORTED" ? t("mcpUnsupported")
     : detail === "MCP_RUN_FAILED" ? t("mcpRunFailed") : detail;
   const reason = data.eventConfigUnavailable ? t("eventConfigUnavailable")
-    : completed ? "" : diagnostic || (permission && !(eventTaskId && permissionStopped) ? t("schedulePermissionAction") : "");
+    : completed ? "" : diagnostic || (data.state === "permission" && !(eventTaskId && showFuturePermissions) ? t("schedulePermissionAction") : "");
   const markdown = completed && data.text.trim() ? data.text : "";
   const leadingDivider = /^(?:[ \t]*\r?\n)*---[ \t]*\r?\n[ \t]*\r?\n(?=[\s\S]*\S)/.exec(markdown);
   const body = leadingDivider ? markdown.slice(leadingDivider[0].length) : markdown;
 
   async function open() {
-    if ((permission || repairEvent) && eventTaskId) {
+    if ((editPermissions || repairEvent) && eventTaskId) {
       const result = await eventTasks.refetch();
       if (result.data?.some(({ id }) => id === eventTaskId)) {
         assistant.setError("");
         setSettingsOpen(true);
       }
-    } else if (permission) {
+    } else if (editPermissions) {
       const result = await tasks.refetch();
       if (result.isSuccess && findTask(result.data?.tasks)?.agent) {
         assistant.setError("");
@@ -135,18 +137,18 @@ function ScheduleNotice({ item: { data }, theme, layout, host, openScreen }: Pro
   }
 
   const button = action && <Button theme={theme}
-    label={t(permission ? "viewSchedulePermissions" : repairEvent ? "eventViewTask" : "viewScheduleRun")}
-    icon={permission || repairEvent ? "Settings2" : "ArrowUpRight"} disabled={tasks.isFetching || runs.isFetching || eventTasks.isFetching}
+    label={t(editPermissions ? "viewSchedulePermissions" : repairEvent ? "eventViewTask" : "viewScheduleRun")}
+    icon={editPermissions || repairEvent ? "Settings2" : "ArrowUpRight"} disabled={tasks.isFetching || runs.isFetching || eventTasks.isFetching}
     onPress={() => void open()} />;
   const openMail = connected && data.mailSnapshotId && <Button theme={theme} label={t("mailViewOriginal")} onPress={() => setMailOpen(true)} />;
   return <>
     <ResultCard {...{ theme, data }} divider={leadingDivider ? 1 + (layout.compact ? 12 : 16) : undefined}
       actions={(button || openMail) && <>{openMail}{button}</>}>
-      {(markdown || reason || permissionStopped || sendStatuses?.length || noSubmission) && <>
+      {(markdown || reason || showFuturePermissions || sendStatuses?.length || noSubmission) && <>
         {body ? <Markdown>{body}</Markdown> : reason ? <ModalText theme={theme}>{reason}</ModalText> : null}
         {sendStatuses?.map((status, index) => <ModalText key={index} theme={theme} muted>{t(mailDeliveryLabel[status])}</ModalText>)}
         {noSubmission && <ModalText theme={theme} muted>{t("mailNotSubmitted")}</ModalText>}
-        {permissionStopped && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
+        {showFuturePermissions && <ModalText theme={theme} muted size="caption">{t("schedulePermissionsFuture")}</ModalText>}
       </>}
     </ResultCard>
     {mailOpen && <Modal open title={t("mailViewOriginal")} onOpenChange={setMailOpen}>

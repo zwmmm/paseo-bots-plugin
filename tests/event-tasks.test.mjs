@@ -82,6 +82,36 @@ test("resuming with a new mail cursor replaces the one saved before the pause", 
   assert.deepEqual(subscription.mailCursor, cursor(90));
 });
 
+test("one-off dispatch survives restart and launches exactly once without a parent or a saved trigger", async (t) => {
+  const { root, tasks } = await fixture(t);
+  const config = { provider: "future-provider/model", modeId: "read" };
+  const id = await tasks.dispatch("a", "Review release notes", config, { title: "Release check" });
+  const restarted = createEventTasks(root);
+  assert.deepEqual(await restarted.list("a"), []);
+  const launches = [];
+  const tick = createEventWorker({
+    tasks: restarted, signal: new AbortController().signal,
+    bot: async () => ({ chatId: "bot-chat", cwd: "/bot", name: "Scout" }),
+    workspace: async () => "workspace",
+    withDaemon: work => work({ workspaces: { ref: () => ({ agents: { create: async input => {
+      launches.push(input);
+      return { id: input.agentId };
+    } } }) } }),
+    notify: () => {},
+  });
+  await Promise.all([tick(), tick()]);
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].agentId, id);
+  assert.equal(launches[0].background, true);
+  assert.equal(launches[0].parent, undefined);
+  assert.deepEqual(launches[0].config, config);
+  assert.equal(launches[0].prompt, "Review release notes");
+  assert.equal((await restarted.run(id)).chatId, "bot-chat");
+  await restarted.dispatch("a", "Another task", config, { title: "Later" });
+  await restarted.removeBot("a");
+  assert.deepEqual((await restarted.pending()).map(run => run.id), [id]);
+});
+
 test("Paseo turn delivery remains scoped to the owning Bot and deduplicates after restart", async (t) => {
   const { root, tasks } = await fixture(t);
   await create(tasks, "a", paseo);

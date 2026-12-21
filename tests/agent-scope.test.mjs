@@ -67,7 +67,7 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   const metadataUpdates = [];
   const toolNames = (req) => req.tools.map(({ name }) => name).filter((name) => !name.startsWith("mail")).sort();
   const readers = ["bot_delegation_status", "bot_list"];
-  const writers = [...readers, "bot_delegate"].sort();
+  const writers = [...readers, "bot_delegate", "bot_dispatch"].sort();
   function request(agentId, tags = metadata, overrides = {}) {
     return { agentId, cwd, workspaceId: "wks-1", metadata: tags, purpose: "interactive", labels: {}, tools: [], ...overrides };
   }
@@ -1258,6 +1258,48 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, true);
     await closeAfter({ agent });
     assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, false);
+  });
+
+  await t.test("an ordinary Agent dispatches to the Bot main chat even if the sender is archived", async () => {
+    const caller = { id: "dispatcher", workspaceId: "dispatch-workspace", cwd: join(home, "project"), metadata: {} };
+    const req = request(caller.id, {}, { workspaceId: caller.workspaceId, cwd: caller.cwd });
+    await open({ request: req }, { paseo });
+    const tool = req.tools.find(({ name }) => name === "bot_dispatch");
+    assert.ok(tool);
+    const scoped = { ...paseo, agents: { ...paseo.agents, ref: id => id === caller.id
+      ? { refresh: async () => ({ agent: caller }) } : paseo.agents.ref(id) } };
+    const dispatch = input => tool.execute(input, { agent: caller, paseo: scoped });
+    const bot = (await rpc({ op: "get", id: "primary" }, { paseo })).bot;
+    const input = { target: "@" + bot.name + ".bot", title: "Review", task: "Summarize the release.",
+      source: "GitHub", sourceUrl: "https://example.org/release" };
+    assert.equal((await dispatch({ ...input, sourceUrl: "javascript:alert(1)" })).isError, true);
+    assert.equal((await dispatch({ ...input, sourceUrl: "https://user:secret@example.org/" })).isError, true);
+    assert.equal((await dispatch({ ...input, target: "missing" })).text, "BOT_DELEGATION_TARGET_NOT_FOUND");
+    const response = await dispatch(input);
+    assert.equal(response.structuredContent?.status, "queued", response.text);
+    const id = response.structuredContent.taskId;
+    caller.archivedAt = new Date().toISOString();
+    assert.equal((await dispatch(input)).text, "BOT_DELEGATION_SOURCE_UNAVAILABLE");
+    const tasks = createEventTasks(join(root, ".."));
+    await tasks.claim(id, "previous-main-chat");
+    await tasks.finish(id, "failed", { failure: "Release unavailable" });
+    const report = () => handlers.get("assistant-event-report")({ id }, { paseo: scoped });
+    await Promise.all([report(), report()]);
+    const entries = reportEntries.filter(({ item }) => item.id === "event:" + id);
+    assert.equal(entries.length, 1);
+    const { data } = entries[0].item;
+    assert.equal(data.name, "GitHub · Review");
+    assert.equal(data.text, "Release unavailable");
+    assert.equal(data.dispatch.id, id);
+    assert.equal(data.dispatch.sourceUrl, input.sourceUrl);
+    assert.equal(data.eventTaskId, undefined);
+    assert.equal((await createScheduleReportStore(join(root, "..")).read(bot.id)).find(r => r.id === "event:" + id).agentId, bot.agentId);
+    const unread = async () => (await rpc({ op: "get", id: bot.id }, { paseo })).bot.unread;
+    assert.equal((await unread()).id, "event:" + id);
+    await rpc({ op: "viewed", id: bot.id, agentId: bot.agentId, resultId: "event:" + id }, { paseo });
+    await report();
+    assert.equal(await unread(), undefined);
+    await tasks.reported(id);
   });
 
   await t.test("an event receipt retries a timeline read and uses only the triggering turn", async () => {

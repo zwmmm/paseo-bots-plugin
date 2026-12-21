@@ -1572,6 +1572,7 @@ export default function contribute(server: PluginServerContext) {
           }
           case "archive": {
             const pausedTaskCount = await withBotAutomations(paseo, bot, (tasks) => archiveBot(store, bot.id, tasks));
+            await (await eventTasks).discardDispatches(bot.id);
             await meetings.revokeBot(bot.id);
             await teams.remove(paseo, bot.id);
             notify();
@@ -2007,10 +2008,68 @@ export default function contribute(server: PluginServerContext) {
     return ancestors.size ? [...ancestors] : undefined;
   }
 
-  const delegateInput = z.strictObject({
-    target: z.string().trim().min(1).max(85).regex(/^[^\r\n]+$/u).optional()
+  async function prepareDelegation(paseo: Paseo, caller: Awaited<ReturnType<typeof delegationCaller>>, targetValue: string) {
+    const { actual, source, store, bots, sourceBot } = caller;
+    const tasks = await delegations;
+    const name = (/^@.+\.bot$/u.test(targetValue) ? targetValue.slice(1, -4) : targetValue).normalize("NFC");
+    const matches = bots.filter((bot) => !bot.archivedAt && bot.name.normalize("NFC") === name);
+    if (matches.length > 1) throw new Error("BOT_DELEGATION_AMBIGUOUS_TARGET");
+    const [target] = matches;
+    const selection = delegationSelection.safeParse(actual.metadata?.[DELEGATION_SELECTION_KEY]).data;
+    if (selection?.name.normalize("NFC") === name && target?.id !== selection.id) {
+      throw new Error("BOT_DELEGATION_TARGET_CHANGED");
+    }
+    if (!target) throw new Error("BOT_DELEGATION_TARGET_NOT_FOUND");
+    const origin = sourceBot && await tasks.identity(actual);
+    const ancestry = { source, sourceBotId: sourceBot?.id, parentTaskId: origin?.taskId,
+      ancestorBotIds: sourceBot ? undefined : await ordinaryBotAncestors(paseo, caller) };
+    await tasks.assertAcyclic(ancestry, target.id);
+    const cwd = store.workspace(target.id);
+    const resolveConfig = () => target.agentConfig ? resolveAgentSelection(paseo, cwd, target.agentConfig)
+      : selectAgentConfig(paseo.providers, cwd);
+    return { target, ancestry, cwd, resolveConfig };
+  }
+
+  const delegationInput = z.strictObject({
+    target: z.string().trim().min(1).max(85).regex(/^[^\r\n]+$/u)
       .describe("Exact local Bot name, optionally in @Full Name.bot format."),
-    task: z.string().trim().min(1).max(32_000).optional().describe("The distilled task and essential context only."),
+    task: z.string().trim().min(1).max(32_000).describe("The distilled task and essential context only."),
+  });
+  const dispatchInput = delegationInput.extend({
+    title: z.string().trim().min(1).max(120).regex(/^[^\r\n]+$/u).optional(),
+    source: z.string().trim().min(1).max(60).regex(/^[^\r\n]+$/u).optional(),
+    sourceUrl: z.url({ protocol: /^https$/ }).max(2048).refine((value) => {
+      const url = URL.parse(value);
+      return url && !url.username && !url.password;
+    }).optional(),
+  });
+  const dispatch = defineAgentTool({
+    name: "bot_dispatch",
+    description: "Queue a one-off background task for a local Bot. Use bot_list with scope delegation to find its exact name. The user receives a result card in the target Bot's main chat. A queued receipt lets you finish immediately. Use bot_delegate instead if you need the result in this conversation. Do not include secrets in the title, source or sourceUrl.",
+    input: dispatchInput,
+    execute: (value, { agent, paseo, signal }) => serialized(async () => {
+      try {
+        const input = dispatchInput.safeParse(value);
+        if (!input.success) throw new Error("BOT_DELEGATION_INVALID_TASK");
+        signal?.throwIfAborted();
+        const caller = await delegationCaller(agent, paseo);
+        const { task, title, source, sourceUrl } = input.data;
+        const { target, resolveConfig } = await prepareDelegation(paseo, caller, input.data.target);
+        await open(paseo, target);
+        const config = await resolveConfig();
+        signal?.throwIfAborted();
+        const taskId = await (await eventTasks).dispatch(target.id, task, config, {
+          title: [source, title ?? target.name].filter(Boolean).join(" · "), sourceUrl,
+        });
+        const result = { status: "queued", taskId, targetName: target.name };
+        return { text: JSON.stringify(result), structuredContent: result };
+      } catch (error) {
+        return { isError: true, text: errorCode(error) };
+      }
+    }),
+  });
+
+  const delegateInput = delegationInput.partial().extend({
     retryTaskId: z.uuid().optional().describe("The taskId from this conversation. Checks an existing run or confirms its pending creation. Pass target and task in a new call to run the task again."),
   }).refine(({ target, task, retryTaskId }) => retryTaskId ? !target && !task : Boolean(target && task),
     "Provide either target and task, or only retryTaskId.");
@@ -2024,30 +2083,15 @@ export default function contribute(server: PluginServerContext) {
         if (!input.success) throw new Error("BOT_DELEGATION_INVALID_TASK");
         signal?.throwIfAborted();
         const caller = await delegationCaller(agent, paseo);
-        const { actual, source, store, bots, sourceBot } = caller;
+        const { actual, source } = caller;
         const tasks = await delegations;
         let result;
         if (input.data.retryTaskId) {
           result = await tasks.resumeStart(paseo, source, input.data.retryTaskId);
         } else {
-          const targetValue = input.data.target!;
-          const name = (/^@.+\.bot$/u.test(targetValue) ? targetValue.slice(1, -4) : targetValue).normalize("NFC");
-          const matches = bots.filter((bot) => !bot.archivedAt && bot.name.normalize("NFC") === name);
-          if (matches.length > 1) throw new Error("BOT_DELEGATION_AMBIGUOUS_TARGET");
-          const [target] = matches;
-          const selection = delegationSelection.safeParse(actual.metadata?.[DELEGATION_SELECTION_KEY]).data;
-          if (selection?.name.normalize("NFC") === name && target?.id !== selection.id) {
-            throw new Error("BOT_DELEGATION_TARGET_CHANGED");
-          }
-          if (!target) throw new Error("BOT_DELEGATION_TARGET_NOT_FOUND");
-          const origin = sourceBot && await tasks.identity(actual);
-          const ancestry = { source, sourceBotId: sourceBot?.id, parentTaskId: origin?.taskId,
-            ancestorBotIds: sourceBot ? undefined : await ordinaryBotAncestors(paseo, caller) };
-          await tasks.assertAcyclic(ancestry, target.id);
-          const cwd = store.workspace(target.id);
+          const { target, ancestry, cwd, resolveConfig } = await prepareDelegation(paseo, caller, input.data.target!);
           const workspace = await ensureBotWorkspace(paseo, cwd);
-          const config = target.agentConfig ? await resolveAgentSelection(paseo, cwd, target.agentConfig)
-            : await selectAgentConfig(paseo.providers, cwd);
+          const config = await resolveConfig();
           signal?.throwIfAborted();
           result = await tasks.start(paseo, { ...ancestry, botId: target.id, targetName: target.name, cwd,
             ...(actual.metadata?.[unverifiedHubLaunch] === true && { hubSource: true }),
@@ -2635,7 +2679,7 @@ export default function contribute(server: PluginServerContext) {
     };
     if (request.metadata[unverifiedHubLaunch] === true || request.env?.PASEO_HUB_CONFIG_JSON !== undefined) {
       if (delegationSource(identity) && ordinaryDelegationSource(store, bots, identity, join(await dataPath, "bots"))) {
-        request.tools.push({ ...delegate, description: "Delegate the configured task to a local Bot. Use bot_list with scope delegation to find its exact name. If status is confirming, call again with only retryTaskId to confirm the same launch." });
+        request.tools.push(dispatch, { ...delegate, description: "Delegate the configured task to a local Bot. Use bot_list with scope delegation to find its exact name. If status is confirming, call again with only retryTaskId to confirm the same launch." });
       }
       return request;
     }
@@ -2647,7 +2691,7 @@ export default function contribute(server: PluginServerContext) {
         await meetingChatBot(context.paseo, identity.workspaceId)) attachConnect(request);
     if (!scheduledBot && foregroundDelegationSource(identity) &&
         (bot || ordinaryDelegationSource(store, bots, identity, join(await dataPath, "bots")))) {
-      request.tools.push(delegate);
+      request.tools.push(delegate, dispatch);
       request.appendSystemPrompt = [...(request.appendSystemPrompt ?? []), delegationGuidance, botDiscoveryGuidance];
     }
     if (!bot) return request;
@@ -2842,7 +2886,7 @@ export default function contribute(server: PluginServerContext) {
       let report = saved.find((item) => item.id === id);
       const save = (report: ScheduleReport) => reports.write(bot.id, [...saved.filter((item) => item.id !== id), report]);
       if (!report) {
-        const agentId = run.chatId ?? bot.agentId;
+        const agentId = run.dispatch ? bot.agentId : run.chatId ?? bot.agentId;
         if (!agentId) return false;
         const runner = paseo.agents.ref(run.id);
         const agent = run.configUnavailable ? null : (await runner.refresh())?.agent;
@@ -2851,8 +2895,10 @@ export default function contribute(server: PluginServerContext) {
         const operations = run.mail ? await (await mailSend).result(run.botId, run.id) : [];
         const state = run.result === "completed" && run.mail?.forward && !operations.length ? "failed" : run.result;
         report = { id, agentId, at: new Date().toISOString(), data: {
-          name: null, text: run.result === "completed" ? operations.length ? "" : text : await redactMcpDiagnostic(bot.id, text),
-          state, botId: bot.id, eventTaskId: run.taskId,
+          name: run.dispatch?.title ?? null, text: run.result === "completed" ? operations.length ? "" : text : await redactMcpDiagnostic(bot.id, text),
+          state, botId: bot.id, ...(run.dispatch
+            ? { dispatch: { id: run.id, sourceUrl: run.dispatch.sourceUrl } }
+            : { eventTaskId: run.taskId }),
           ...(run.mail && { mailSnapshotId: run.id }),
           ...(run.mail?.forward && { mailForwardExpected: true }),
           ...(operations.length && { mailSendStatuses: operations.map(({ status }) => status) }),

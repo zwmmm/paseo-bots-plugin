@@ -44,6 +44,7 @@ const stubs = {
   } },
   "@tanstack/react-query": query,
   "@getpaseo/plugin/client": {
+    usePaseo: () => ({}),
     defineTranslations: () => ({ message: translator }),
     useTranslation: () => ({ t: translator, locale: "en" }),
     useRpc: () => async (request) => {
@@ -1213,6 +1214,19 @@ test("a Select placeholder stays in the trigger and never appears as an option",
     choices: [{ value: "", label: "Use provider default" }, mailbox],
   }));
   assert.match(defaults, /aria-label="Use provider default"/);
+});
+
+test("a dispatch stopped for approval links to its source and run in the Bot chat", () => {
+  const { ScheduledResult } = loadModule(resolve(import.meta.dirname, "../client/schedule-result"));
+  const client = new QueryClient();
+  client.setQueryData(["schedule-run-agent", "host", "run"], { id: "run" });
+  const markup = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+    createElement(ScheduledResult, { theme, layout: layouts, host: { id: "host" }, item: { data: {
+      state: "permission", permissionStopped: true, name: "Release", text: "", botId: "primary", runAgentId: "run",
+      dispatch: { id: "run", sourceUrl: "https://example.org/release" },
+    } } })));
+  assert.match(markup, /Release.*scheduleRunPermission.*schedulePermissionAction.*dispatchSourceLink.*viewScheduleRun/);
+  assert.doesNotMatch(markup, /viewSchedulePermissions|schedulePermissionsFuture/);
 });
 
 test("a successful Hub run identifies the outcome and start time alongside the activity link", () => {

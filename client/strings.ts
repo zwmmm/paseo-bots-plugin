@@ -1275,6 +1275,7 @@ export const translations = {
   reviewNameRequired: ["Enter a name for this Bot.", "이 봇의 이름을 입력하세요.", "请输入助手名称。"],
   reviewFinishTaskReview: ["Dismiss task results", "작업 결과 닫기", "关闭任务结果"],
   hubRunLink: ["Hub Activity", "Hub 활동", "Hub 活动"],
+  dispatchSourceLink: ["View source", "출처 보기", "查看来源"],
   reviewImportExpired: [
     "The marketplace template expired. Ask the Bot to read the link again.",
     "마켓플레이스 템플릿이 만료되었습니다. 봇에게 링크를 다시 읽어 달라고 요청하세요.",
