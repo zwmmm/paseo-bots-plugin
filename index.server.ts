@@ -2365,7 +2365,11 @@ export default function contribute(server: PluginServerContext) {
         thinkingOptionId: selected.thinkingOptionId, providerOptions: selected.options,
       } };
     }
-    if (request.env?.PASEO_HUB_CONFIG_JSON !== undefined) {
+    // Hub can supply its actions through MCP alone. The open hook sees only plugin-added servers.
+    const hubActions = request.config.mcpServers?.hub && request.config.toolPolicy?.preapproved.some(
+      (grant) => grant.kind === "mcp" && grant.server === "hub" && grant.tool === "finish_execution",
+    );
+    if (request.env?.PASEO_HUB_CONFIG_JSON !== undefined || hubActions) {
       return { ...request, metadata: { ...(request.metadata ?? {}), [unverifiedHubLaunch]: true } };
     }
     const store = await ready;
