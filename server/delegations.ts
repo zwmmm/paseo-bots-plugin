@@ -13,6 +13,7 @@ const taskIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type Address = ReturnType<PaseoApi["agents"]["ref"]>["address"];
 type Source = { source: Address; sourceBotId?: string; parentTaskId?: string; ancestorBotIds?: string[] };
 type Launch = Source & {
+  hubSource?: true;
   botId: string;
   targetName: string;
   cwd: string;
@@ -108,6 +109,8 @@ export function createDelegations(root: string, stopped: () => boolean) {
     const record = await matchingDelegation(agent);
     const parentId = agent.parentAgentId ?? agent.labels?.["paseo.parent-agent-id"];
     const parentServerId = agent.labels?.["paseo.parent-server-id"];
+    // Hub can archive its workspace and detach the cross-workspace child before its first turn ends.
+    if (record?.hubSource && !parentId && !parentServerId && !agent.background) return record;
     if (record && record.source.agentId === parentId && (!parentServerId || parentServerId === record.source.serverId)) return record;
   }
 

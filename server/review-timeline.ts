@@ -59,7 +59,7 @@ export function createReviewTimeline(root: Promise<string>) {
         const previous = saved?.receipts ?? [];
         if (saved && !saved.anchorId && saved.state !== "anchor" && saved.state !== "pending") {
           previous.push({ id: saved.id, name: saved.name, state: saved.state,
-            ...(saved.mcp && { mcp: saved.mcp }), ...(saved.created && { created: true }), ...(saved.hubAction && { hubAction: saved.hubAction }), ...(saved.eventTask && { eventTask: saved.eventTask }) });
+            ...(saved.mcp && { mcp: saved.mcp }), ...(saved.created && { created: true }), ...(saved.eventTask && { eventTask: saved.eventTask }) });
         }
         anchor = { id: anchorId, name: "", state: "anchor",
           receipts: [...previous.filter(({ id }) => id !== receipt.id), receipt] };

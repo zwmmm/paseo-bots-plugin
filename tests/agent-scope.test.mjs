@@ -11,6 +11,7 @@ import { mockObsidianCli } from "./fixtures/obsidian-cli.mjs";
 import { mockSkillGit } from "./fixtures/skill-git.mjs";
 import { z } from "zod";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { createDelegations } from "../server/delegations.ts";
 import { createScheduleReportStore } from "../server/schedule-reports.ts";
 import { createStore } from "../server/store.ts";
 import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation.ts";
@@ -619,6 +620,46 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       }), create: async () => ({ id: "target-workspace" }) },
     };
     const context = { agent: ordinary, paseo: daemon, signal: new AbortController().signal };
+    for (const [provider, background] of [["claude", false], ["custom-hub-provider", true]]) {
+      await t.test(`Hub delegates from an ordinary workspace with ${provider} (background=${background})`, async () => {
+        const env = { PASEO_HUB_CONFIG_JSON: "{}" };
+        const launch = await createBefore({ request: { config: { provider, cwd: project }, env,
+          metadata: {}, workspaceId: ordinary.workspaceId } });
+        const hub = { ...ordinary, id: "hub-" + provider, background, metadata: launch.metadata };
+        const req = request(hub.id, hub.metadata, { cwd: project, workspaceId: hub.workspaceId, background,
+          provider, reason: background ? "resume" : "create", ...(!background && { env }), mcpServers: {} });
+        await open({ request: req }, { paseo });
+        assert.deepEqual(toolNames(req), writers);
+        assert.deepEqual(req.mcpServers, {});
+        const hubContext = { ...context, agent: hub, paseo: { ...daemon, agents: {
+          ref: () => ({ refresh: async () => ({ agent: hub }) }),
+        } } };
+        const tool = req.tools.find(({ name }) => name === "bot_delegate");
+        const input = { target: target.name, task: "Check the release." };
+        const result = await tool.execute(input, hubContext);
+        assert.equal(result.structuredContent?.status, "started", result.text);
+        const child = launched.pop();
+        assert.equal(child.parent.agentId, hub.id);
+        assert.equal(child.metadata["personal-assistants.delegated-bot-id"], target.id);
+        assert.equal(child.prompt, input.task);
+        hub.archivedAt = "2026-12-05T00:00:00Z";
+        assert.equal((await tool.execute(input, hubContext)).text, "BOT_DELEGATION_SOURCE_UNAVAILABLE");
+        const detached = { ...child.identity, parentAgentId: null, status: "running" };
+        const tasks = createDelegations(join(root, ".."), () => false);
+        assert.equal((await tasks.identity(detached))?.botId, target.id);
+        assert.equal(await tasks.identity({ ...detached, parentAgentId: "other" }), undefined);
+        assert.equal(await tasks.identity({ ...detached, workspaceId: "other" }), undefined);
+        const timeline = { refetch: async () => ({ entries: [
+          { item: { type: "user_message", clientMessageId: child.clientMessageId } },
+          { turnId: "check", item: { type: "assistant_message", text: "Ready." } },
+        ] }) };
+        await tasks.finish({ agents: { ref: id => ({ timeline, refresh: async () => ({ agent: id === hub.id ? hub : detached }) }) } },
+          detached, "check", { kind: "completed" });
+        const state = await tasks.status(result.structuredContent.taskId, child.parent);
+        assert.equal(state.phase, "completed");
+        assert.equal(state.delivery, "unreachable");
+      });
+    }
     assert.ok((await list.execute({}, { ...context, agent })).structuredContent.bots.some(({ id }) => id === target.id));
     const candidates = (await directory.execute({}, context)).structuredContent.bots;
     assert.deepEqual(candidates.find(({ name }) => name === "审阅助手"), {

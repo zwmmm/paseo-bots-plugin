@@ -3,7 +3,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, 
 import { AccessibilityInfo, Platform, ScrollView, Switch, View, type ViewStyle } from "react-native";
 import { useTranslation } from "@getpaseo/plugin/client";
 import { Markdown, SettingsRow, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import type { HubBindingPreview, NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import type { NewBotSkill, NewBotTaskReview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import { agentConfigSummary } from "./bot-agent-settings";
 import { readableMuted } from "./colors";
 import { eventNames, eventSourceLabel } from "./event-tasks";
@@ -40,9 +40,6 @@ export function reviewLabels(draft: ReviewDraft) {
     title: ({ create: "eventAdd", edit: "eventEdit", pause: "eventPause", resume: "eventResume", delete: "eventDelete" } as const)[draft.action],
     confirm: ({ create: "reviewConfirm", edit: "reviewConfirm", pause: "pause", resume: "resume", delete: "remove" } as const)[draft.action],
   };
-  if (draft.kind === "hub.binding") return draft.action === "bind"
-    ? { title: "hubReviewBind", confirm: "hubBind" } as const
-    : { title: "hubReviewUnbind", confirm: "hubUnbind" } as const;
   if (draft.kind === "skill.manage") return {
     title: skillTitles[draft.action], confirm: draft.action === "delete" ? "remove" : "reviewConfirm",
   } as const;
@@ -63,7 +60,7 @@ export function reviewObjectName(draft: ReviewDraft) {
     const task = draft.after ?? draft.before;
     return task?.name ?? task?.cron ?? draft.targetId;
   }
-  return draft.kind === "hub.binding" ? draft.trigger.name : draft.after.name;
+  return draft.after.name;
 }
 
 export function usesReviewDialog(draft: ReviewDraft) {
@@ -148,29 +145,6 @@ function Field({ theme, label, children, style }: { theme: Theme; label: string;
   return <View style={[{ gap: 8 }, style]}>
     <ModalText theme={theme} muted strong size="caption">{label}</ModalText>
     {children}
-  </View>;
-}
-
-export function HubReviewDetails({ draft, theme, t, showPrompt }: {
-  draft: HubBindingPreview; theme: Theme; t: TextFor; showPrompt: boolean;
-}) {
-  const { trigger } = draft;
-  const { narrow, onLayout, field } = useReviewFields(theme);
-  return <View style={{ gap: 12 }} onLayout={onLayout}>
-    <ModalText theme={theme}>{t(draft.action === "bind" ? "hubNextEvent" : "hubUnbindEffect")}</ModalText>
-    <FieldGroup {...{ theme, narrow }}>
-      <FieldRow narrow={narrow}>
-        {field(t("hubOrganization"), trigger.organizationSlug ?? trigger.organizationId)}
-        {field(t("eventTasks"), trigger.event)}
-      </FieldRow>
-      {field(t("hubExecutionHost"), trigger.target, false)}
-      {field(t("scheduleAgent"), [trigger.provider, trigger.model ?? t("agentDefault")].filter(Boolean).join(" / "), false)}
-      <FieldRow narrow={narrow}>
-        {field(t("reviewPermissionMode"), trigger.mode)}
-        {field(t("hubReturnChat"), draft.botName)}
-      </FieldRow>
-    </FieldGroup>
-    {showPrompt && trigger.prompt && <Field theme={theme} label={t("taskPrompt")}><Markdown>{trigger.prompt}</Markdown></Field>}
   </View>;
 }
 
@@ -524,15 +498,11 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
             {taskDetails}
           </Disclosure>)}
       </View>}
-      {draft.kind === "hub.binding" && <HubReviewDetails {...{ draft, theme, t }} showPrompt={false} />}
-      {(draft.kind === "skill.create" || draft.kind === "skill.manage" || draft.kind === "hub.binding" && draft.trigger.prompt) &&
-        <Disclosure theme={theme} icon={draft.kind === "hub.binding" ? "Zap" : "FileText"} title={t("reviewDetails")}
+      {(draft.kind === "skill.create" || draft.kind === "skill.manage") &&
+        <Disclosure theme={theme} icon="FileText" title={t("reviewDetails")}
           expanded={expanded} onToggle={toggleDetails}>
           {draft.kind === "skill.create" && <SkillContent {...{ draft, theme, t }} />}
           {draft.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
-          {draft.kind === "hub.binding" && draft.trigger.prompt && <Field theme={theme} label={t("taskPrompt")}>
-            <Markdown>{draft.trigger.prompt}</Markdown>
-          </Field>}
         </Disclosure>}
       {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t, profileNames }} />}
       {draft.kind === "task.change" && <>

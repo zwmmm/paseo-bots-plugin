@@ -1,6 +1,6 @@
 import type { McpReview } from "../shared/private-mcp.ts";
 import { randomUUID } from "node:crypto";
-import type { HubBindingPreview, Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
+import type { Profile, ReviewDraft, SkillManagementReview, TaskChangeReview } from "../shared/bots";
 import type { EventTaskReview } from "../shared/event-tasks";
 import { prepareBotCreation, type BotCreation } from "./bot-creation.ts";
 import type { createBotImports } from "./bot-import.ts";
@@ -10,7 +10,7 @@ import { newProfile, type createStore } from "./store.ts";
 
 type SkillInput = { id: string; description: string; body: string };
 type ManagedReview = {
-  preview: SkillManagementReview | TaskChangeReview | HubBindingPreview | EventTaskReview | McpReview;
+  preview: SkillManagementReview | TaskChangeReview | EventTaskReview | McpReview;
   revision?: string;
   apply(): Promise<void>;
 };
@@ -18,7 +18,7 @@ export type ReviewInput = { replace?: string } & (
   | ({ kind: "bot.create"; profile: Pick<Profile, "name"> & Partial<Profile> } & BotCreation)
   | { kind: "bot.edit"; targetId: string; profile: Partial<Profile> }
   | { kind: "skill.create" | "skill.edit"; skill: SkillInput }
-  | { kind: "skill.manage" | "task.change" | "hub.binding" | "event-task.change" | "mcp.change"; target: string; prepare(): Promise<ManagedReview> }
+  | { kind: "skill.manage" | "task.change" | "event-task.change" | "mcp.change"; target: string; prepare(): Promise<ManagedReview> }
 );
 
 type ReviewResolution = { draft: ReviewDraft; replacement?: ReviewDraft; targetId?: string; pending?: ReviewDraft; expired?: true };
@@ -38,7 +38,7 @@ export function reviewName(draft: ReviewDraft) {
     const schedule = draft.after ?? draft.before;
     return schedule?.name ?? schedule?.cron ?? draft.targetId ?? "";
   }
-  return draft.kind === "hub.binding" ? draft.trigger.name : draft.after.name;
+  return draft.after.name;
 }
 
 export function createReviews(store: ReturnType<typeof createStore>, root: string, imports?: ReturnType<typeof createBotImports>) {
@@ -88,7 +88,6 @@ export function createReviews(store: ReturnType<typeof createStore>, root: strin
       }
       case "skill.manage":
       case "task.change":
-      case "hub.binding":
       case "event-task.change":
       case "mcp.change":
         managed ??= await input.prepare();
