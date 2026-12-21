@@ -180,7 +180,6 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
         const saved = item.created || item.state === "confirmed";
         const label = item.created ? "reviewCreated"
           : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
-          : saved && item.hubAction ? (item.hubAction === "bind" ? "hubBound" : "hubUnbound")
           : rowLabels[item.state];
         return <NoticeCard key={item.id} theme={theme} testID={item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
           icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)}>

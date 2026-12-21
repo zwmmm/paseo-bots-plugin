@@ -189,31 +189,8 @@ export const memReadInput = z.object({
   target: z.string().trim().min(1).max(200),
   includeHistory: z.boolean().optional(),
 });
-const hubTrigger = z.object({
-  triggerRef: z.uuid(), name: z.string(), event: z.string(), target: z.string(),
-  status: z.enum(["available", "TARGET_MISMATCH", "TRIGGER_NOT_AVAILABLE", "BOT_EXECUTION_UNAVAILABLE", "HUB_NOT_CONNECTED"]),
-  organizationId: z.uuid().optional(), organizationSlug: z.string().optional(), configurationDigest: z.string().optional(),
-  provider: z.string().optional(), model: z.string().optional(), mode: z.string().optional(), prompt: z.string().optional(),
-});
-export type HubTrigger = z.infer<typeof hubTrigger>;
-export const hubBindingPreview = z.object({
-  kind: z.literal("hub.binding"), action: z.enum(["bind", "unbind"]),
-  trigger: hubTrigger, botName: z.string(), originAgentId: z.string(),
-});
-export type HubBindingPreview = z.infer<typeof hubBindingPreview>;
-const eventTask = z.object({
-  id: z.uuid(), trigger: hubTrigger,
-  state: z.enum(["ready", "unknown", "changed", "unavailable"]),
-  latest: z.enum(["completed", "failed", "permission"]).optional(),
-});
-const hubTriggerList = z.object({ action: z.literal("list_hub_triggers"), cursor: z.uuid().optional() });
-export const eventTaskActions = [
-  hubTriggerList,
-  z.object({ action: z.literal("bind_hub_trigger"), triggerRef: z.uuid(), replace: id.optional() }),
-  z.object({ action: z.literal("unbind_hub_trigger"), bindingId: z.uuid(), replace: id.optional() }),
-] as const;
 export const taskAction = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("list"), kind: z.enum(["schedule", "event", "event_trigger"]).optional() }),
+  z.object({ action: z.literal("list"), kind: z.enum(["schedule", "event_trigger"]).optional() }),
   z.object({ action: z.literal("save"), id: id.optional(), name: name.optional(), prompt: content,
     cron: z.string().trim().regex(/^\S+(?: +\S+){4}$/).max(100), timezone: z.string().trim().min(1).max(100), agent: z.union([taskAgent, agentProfileRef, z.strictObject({ inherit: z.literal(true) })]).optional() }),
   z.object({ action: z.literal("pause"), id }),
@@ -241,11 +218,6 @@ const newBotTaskReview = newBotTask.extend({
   state: z.enum(["unselected", "failed", "created"]),
   error: z.string().optional(),
 });
-const hubSettingsActions = [
-  z.object({ action: z.literal("review_hub_bind"), triggerRef: z.uuid() }),
-  z.object({ action: z.literal("review_hub_unbind"), bindingId: z.uuid() }),
-  z.object({ action: z.literal("resolve_hub_review"), id, decision: z.enum(["confirm", "discard"]) }),
-] as const;
 const taskPermissions = z.object({ action: z.literal("permissions"), id, provider: id, modeId: id.nullable() });
 export type TaskPermissions = z.infer<typeof taskPermissions>;
 const labeledOption = z.object({ id: z.string(), label: z.string(), description: z.string().optional() });
@@ -294,7 +266,7 @@ export const assistantRpc = defineRpc({
     z.object({ op: z.literal("mail"), id: botId, hostId: id.optional(), change: mailChange }),
     z.object({ op: z.literal("mail-draft"), id: z.union([botId, z.literal(HOST_MAIL_SCOPE)]), hostId: id.optional(), agentId: id, draftId: z.uuid(),
       kind: z.enum(["event", "send", "manage", "operate"]), change: mailDraftChange }),
-    z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, hubTriggerList, ...hubSettingsActions, ...eventTaskMutations,
+    z.object({ op: z.literal("tasks"), id: botId, change: z.discriminatedUnion("action", [...taskAction.options, taskPermissions, ...eventTaskMutations,
       z.object({ action: z.literal("event_connection"), id: z.uuid() })]), hostId: id.optional() }),
   ]),
   output: z.object({
@@ -307,9 +279,6 @@ export const assistantRpc = defineRpc({
     mcpNoticeNames: z.array(z.string()).optional(),
     mail: mailResponse.optional(), mailDraft: mailDraftResponse.optional(),
     eventTriggers: z.array(eventTriggerTask).optional(), savedEventTask: eventTriggerTask.optional(), eventConnection: eventConnection.optional(),
-    hubEventsSupported: z.literal(true).optional(), eventTasks: z.array(eventTask).optional(), hubReview: hubBindingPreview.extend({ id }).optional(),
-    hubTriggers: z.array(hubTrigger).optional(), hubUrl: z.url().optional(),
-    hubAccessUnknown: z.literal(true).optional(), nextCursor: z.uuid().optional(),
     reachableHostIds: z.array(id).optional(), registeredHostIds: z.array(id).optional(),
     initialized: z.boolean().optional(),
     pausedTaskCount: z.number().int().optional(), unresumedTaskCount: z.number().int().optional(),
@@ -353,13 +322,12 @@ const reviewDraft = z.object({ id }).and(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("bot.edit"), before: profileResult, after: profileResult }),
   z.object({ kind: z.literal("skill.create"), skill: skillId, owner: name, after: z.string() }),
   z.object({ kind: z.literal("skill.edit"), skill: skillId, owner: name, before: z.string(), after: z.string() }),
-  skillManagementReview, taskChangeReview, hubBindingPreview, eventTaskReview, mcpReview,
+  skillManagementReview, taskChangeReview, eventTaskReview, mcpReview,
 ]));
 const reviewReceipt = z.object({
   id, name: z.string(), state: z.enum(["confirmed", "queued", "discarded", "replaced", "expired"]),
   created: z.literal(true).optional(),
   mcp: z.object({ action: mcpReview.shape.action, botName: z.string(), pendingReopen: z.boolean().optional() }).optional(),
-  hubAction: z.enum(["bind", "unbind"]).optional(),
   eventTask: z.object({ botId, taskId: z.uuid(), source: z.enum(["webhook", "github", "paseo", "email"]), waiting: z.boolean() }).optional(),
 });
 export const reviewRow = reviewReceipt.extend({

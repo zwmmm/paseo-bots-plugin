@@ -1215,33 +1215,6 @@ test("a Select placeholder stays in the trigger and never appears as an option",
   assert.match(defaults, /aria-label="Use provider default"/);
 });
 
-test("Hub review keeps the proposed target visible and only offers retry when refreshing fails", () => {
-  const { ReviewPanel } = loadModule(resolve(import.meta.dirname, "../client/review-panel"));
-  const calls = [];
-  const draft = { id: "bind", kind: "hub.binding", action: "bind", botName: "Ally", originAgentId: "chat",
-    trigger: { triggerRef: "4faf6008-378e-49b4-a14e-e6020f28c76f", name: "Release", event: "webhook.received",
-      target: "build-host", status: "available", organizationSlug: "team", provider: "codex", model: "example", mode: "default" } };
-  const render = (failed) => renderToStaticMarkup(createElement(ReviewPanel, {
-    draft, theme, t: translator, cardWidth: 330, error: failed ? "offline" : "", changed: failed,
-    selectedTasks: [], disabled: failed, onResolve: (op) => calls.push(op),
-    onRetry: failed ? () => calls.push("retry") : undefined,
-  }));
-  const pending = render(false);
-  assert.match(pending, /hubExecutionHost.*build-host/);
-  assert.match(pending, /aria-label="hubBind"/);
-  assert.match(pending, /aria-label="reviewDiscard"/);
-  pressHandlers.get("hubBind")();
-  pressHandlers.get("reviewDiscard")();
-  const failed = render(true);
-  for (const text of ["team", "build-host", "webhook.received", "codex / example", "default", "Ally", "reviewRecheck", "offline"]) {
-    assert.ok(failed.includes(text));
-  }
-  assert.match(failed, /aria-label="retry"/);
-  assert.doesNotMatch(failed, /aria-label="(hubBind|reviewDiscard)"/);
-  pressHandlers.get("retry")();
-  assert.deepEqual(calls, ["confirm", "discard", "retry"]);
-});
-
 test("a successful Hub run identifies the outcome and start time alongside the activity link", () => {
   const { ScheduledResult } = loadModule(resolve(import.meta.dirname, "../client/schedule-result"));
   const startedAt = "2026-04-21T12:00:00Z";
