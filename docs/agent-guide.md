@@ -149,7 +149,9 @@ Start with the [Hub trigger example and prompt](../README.md#trigger-a-bot-from-
 
 For a background handoff, set `run.background: true` and `run.auto_archive: true` in Hub. Call `finish_execution` after `bot_dispatch` returns `queued`. For a reply to the originating channel, use `bot_delegate` and keep the Hub run open until the first Bot result arrives, then use the permitted reply tool before finishing.
 
-Verify with a harmless test trigger and a test Bot. Archive the caller after it receives the task ID. Check that exactly one matching result card appears in the Bot’s main chat, the sidebar indicator clears on opening it and the event task list stays unchanged. If the provider cannot expose or run the tool, report the failure. Hosts without background support may show the Hub workspace.
+The plugin recognizes a Hub launch at Agent creation from either the `hub` MCP server with a preapproved `hub.finish_execution` tool or the `PASEO_HUB_CONFIG_JSON` environment variable. Without either signal, an ordinary background Agent cannot dispatch. Tool availability still depends on the provider and the host’s permission policy.
+
+Verify with a fresh background Hub run and a test Bot. Check that `bot_dispatch` appears in the tool list when Hub supplies only its MCP actions. Archive the caller after it receives the task ID. Check that exactly one matching result card appears in the Bot’s main chat, the sidebar indicator clears on opening it and the event task list stays unchanged. If the provider cannot expose or run the tool, report the failure. Hosts without background support may show the Hub workspace.
 
 | Feature | Problem it solves | Prompt for the Agent |
 | --- | --- | --- |

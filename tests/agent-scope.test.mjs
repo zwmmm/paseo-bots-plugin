@@ -1260,6 +1260,40 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     assert.equal((await rpc({ op: "list" }, { paseo })).bots[0].running, false);
   });
 
+  await t.test("a background Hub run with MCP actions can dispatch without launch environment variables", async () => {
+    const hub = { type: "http", url: "https://example.org/actions" };
+    const grant = { kind: "mcp", server: "hub", tool: "finish_execution" };
+    const launch = async (directory, preapproved, mcpServers = { hub }) => {
+      const config = { provider: "custom-hub-provider", cwd: directory, mcpServers, toolPolicy: { preapproved } };
+      const created = await createBefore({ request: { config, metadata: {}, workspaceId: "hub-workspace" } }, { paseo });
+      const req = request("hub-background", created?.metadata ?? {}, {
+        workspaceId: "hub-workspace", cwd: directory, background: true, reason: "create", env: {}, mcpServers: {},
+      });
+      await open({ request: req }, { paseo });
+      return req;
+    };
+    const project = join(home, "project");
+    const req = await launch(project, [grant]);
+    assert.deepEqual(toolNames(req), writers);
+    assert.equal(req.appendSystemPrompt, undefined);
+    assert.deepEqual(req.mcpServers, {});
+    const caller = { id: req.agentId, cwd: project, background: true, workspaceId: req.workspaceId, metadata: req.metadata };
+    const scoped = { ...paseo, agents: { ...paseo.agents, ref: id => id === caller.id
+      ? { refresh: async () => ({ agent: caller }) } : paseo.agents.ref(id) } };
+    const bot = (await rpc({ op: "get", id: "primary" }, { paseo })).bot;
+    const tool = req.tools.find(({ name }) => name === "bot_dispatch");
+    const result = await tool.execute({ target: bot.name, task: "Check the release" }, { agent: caller, paseo: scoped });
+    assert.equal(result.structuredContent?.status, "queued", result.text);
+    const tasks = createEventTasks(join(root, ".."));
+    assert.ok((await tasks.pending()).some(run => run.id === result.structuredContent.taskId && run.botId === bot.id));
+    await tasks.discardDispatches(bot.id);
+    assert.deepEqual(toolNames(await launch(cwd, [grant])), readers);
+    for (const other of [await launch(project, [grant], {}), await launch(project, []), await launch(project, [{ ...grant, tool: "reply" }]),
+      await launch(project, [{ ...grant, server: "other" }], { other: hub })]) {
+      assert.ok(!other.tools.some(({ name }) => name === "bot_dispatch"));
+    }
+  });
+
   await t.test("an ordinary Agent dispatches to the Bot main chat even if the sender is archived", async () => {
     const caller = { id: "dispatcher", workspaceId: "dispatch-workspace", cwd: join(home, "project"), metadata: {} };
     const req = request(caller.id, {}, { workspaceId: caller.workspaceId, cwd: caller.cwd });
