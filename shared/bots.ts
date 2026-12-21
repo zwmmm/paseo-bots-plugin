@@ -96,7 +96,7 @@ const bot = profileResult.extend({
 });
 export const skillId = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
 const skillDraft = z.object({ id: skillId, description: z.string().trim().min(1).max(1024), body: content, replace: id.optional() });
-export const botEdit = z.object({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true, defaultMailboxId: true }).partial(), replace: id.optional() });
+export const botEdit = z.strictObject({ targetId: botId.optional(), profile: profile.omit({ memoryEnabled: true, defaultMailboxId: true }).partial(), replace: id.optional() });
 const skill = z.object({
   id: skillId, description: z.string(), body: z.string(), enabled: z.boolean(),
   source: z.enum(["bot", "user", "local", "github", "skills.sh"]),

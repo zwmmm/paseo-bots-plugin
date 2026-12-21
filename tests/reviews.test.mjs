@@ -95,6 +95,18 @@ test("the agent tool schema accepts the same hex colors shown in Bot settings", 
   assert.equal(wireSchema.safeParse({ name: "Release desk", color: "#7FB8E4" }).success, true);
 });
 
+test("botEdit rejects unrecognized top-level keys so a mistyped target cannot fall back to the caller", async () => {
+  const { z } = await import("zod");
+  const { botEdit } = await import("../shared/bots.ts");
+  const otherId = "11111111-1111-4111-8111-111111111111";
+  assert.equal(botEdit.safeParse({ profile: { role: "Concise." } }).success, true);
+  assert.equal(botEdit.safeParse({ targetId: otherId, profile: { role: "Concise." }, replace: "draft-1" }).success, true);
+  assert.equal(botEdit.safeParse({ botId: otherId, profile: { role: "Concise." } }).success, false);
+  const wireSchema = z.fromJSONSchema(z.toJSONSchema(botEdit));
+  assert.equal(wireSchema.safeParse({ targetId: otherId, profile: { role: "Concise." } }).success, true);
+  assert.equal(wireSchema.safeParse({ botId: otherId, profile: { role: "Concise." } }).success, false);
+});
+
 test("retiring a chat clears only its pending drafts", async (t) => {
   const { reviews } = await fixture(t);
   const profile = { name: "Report desk" };
