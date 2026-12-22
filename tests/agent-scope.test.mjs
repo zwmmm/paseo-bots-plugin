@@ -926,6 +926,26 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       assert.equal((await store.get(bot.id)).agentId, main.id);
     });
 
+    await t.test("a detached chat remains viewable without taking over while its source is active", async () => {
+      const main = { id: "old-main", cwd: botCwd, workspaceId, archivedAt: "2026-12-15T00:00:00Z" };
+      const detached = { ...second, metadata: { ...second.metadata }, labels: {}, parentAgentId: null, status: "idle" };
+      const origin = { id: source.agentId, status: "idle", workspaceId: "office" };
+      const items = [main, { ...forged, labels: {} }, detached, origin];
+      const host = { ...scoped, agents: {
+        list: async () => ({ entries: items.map(agent => ({ agent })) }),
+        ref: id => ({ ...scoped.agents.ref(id), refresh: async () => ({ agent: items.find(agent => agent.id === id) }) }),
+      } };
+      await store.bind(bot.id, main.id, true, workspaceId);
+      const select = async () => (await rpc({ op: "open", id: bot.id }, { paseo: host })).agent?.id;
+      assert.equal(await select(), detached.id);
+      assert.equal(await select(), detached.id);
+      assert.equal((await store.get(bot.id)).agentId, main.id);
+      assert.equal((await createDelegations(join(root, ".."), () => false).detached(detached))?.delivery, "accepted");
+      origin.archivedAt = "2026-12-15T00:01:00Z";
+      detached.status = "running";
+      assert.equal((await rpc({ op: "open", id: bot.id }, { paseo: host })).error, "ASSISTANT_BUSY");
+    });
+
     await t.test("only verified child turns count, until the last turn ends or closes", async () => {
       const hookAgent = ({ id, cwd, workspaceId, metadata }) => ({
         id, cwd, workspaceId, metadata, background: false, parentAgentId: source.agentId,
