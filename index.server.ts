@@ -35,7 +35,7 @@ import { createEventTasks, EVENT_RUN_KEY, type EventRun } from "./server/event-t
 import { startEventReceiver } from "./server/event-receiver";
 import { createEventWorker } from "./server/event-worker";
 import { readEventResultText, shortEventError } from "./server/event-results";
-import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit, delegationNote,
+import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, assistantChanges, assistantRpc, botCreate, botEdit, delegationNote, sidebarBotId,
   memForgetInput, memLsInput, memOverviewInput, memReadInput, memSearchInput, memUpsertInput,
   REVIEW_KIND, SCHEDULE_RESULT_KIND, scheduleAgentDefaults, reviewChanges, reviewRpc, skillAction, skillId, taskAction, type Bot, type ChangeTarget, type ReviewDraft, type ReviewRow, type ReviewScope, type Skill, type SkillManagementChange, type TaskChange, type TaskPermissions } from "./shared/bots";
 import { listAgentOptions, preferredAgentConfig, resolveAgentSelection, selectAgentConfig, validateTaskAgent } from "./server/agent-config";
@@ -685,13 +685,17 @@ export default function contribute(server: PluginServerContext) {
     }
   }
 
-  async function reuseBotChat(paseo: Paseo, bot: Assistant, cwd: string, purpose: "sidebar" | "main" = "main") {
+  type OpenedChat = { handle: ReturnType<Paseo["agents"]["ref"]>; navigationOnly?: boolean };
+
+  async function reuseBotChat(paseo: Paseo, bot: Assistant, cwd: string, purpose: "sidebar" | "main" = "main"): Promise<OpenedChat | undefined> {
     const store = await ready;
     const strictChat = (await store.readMcp(bot.id)).revision !== 0;
     const projectRoot = join(await dataPath, "bots");
     const eligible = (agent: ListedAgent) => {
       if (agent.id === bot.agentId || agent.cwd !== cwd || !foregroundDelegationSource(agent)) return false;
-      if (purpose === "sidebar" && agent.metadata?.[DELEGATION_BOT_KEY] === bot.id) return true;
+      if (purpose === "sidebar" && hasDelegationMarkers(agent)) {
+        return (agent.metadata?.[DELEGATION_BOT_KEY] ?? agent.metadata?.[BOT_METADATA_KEY]) === bot.id;
+      }
       if (agent.status === "error") return false;
       if (strictChat && (hasDelegationMarkers(agent) || !isVerifiedSecondaryChat(bot, agent))) return false;
       return isBotMember(store, bot, agent);
@@ -700,18 +704,27 @@ export default function contribute(server: PluginServerContext) {
       .filter(eligible)
       // Match the host's default order for auto-opened workspace tabs.
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+    let fallback: OpenedChat | undefined;
     for (const candidate of candidates) {
       const handle = paseo.agents.ref(candidate.id);
       const active = (await handle.refresh())?.agent;
       if (!active?.workspaceId || active.id !== candidate.id || active.workspaceId !== candidate.workspaceId || !eligible(active)) continue;
       if (!isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
       if (hasDelegationMarkers(active)) {
-        if (purpose === "sidebar" && (await (await delegations).identity(active))?.botId === bot.id) return handle;
+        if (purpose === "sidebar" && (active.metadata?.[TEAM] || sidebarBotId(active, handle.address.serverId) !== bot.id)) continue;
+        if (purpose === "sidebar" && (await (await delegations).identity(active))?.botId === bot.id) return { handle };
         const detached = await detachedDelegation(paseo, store, bot, active);
-        if (!detached) continue;
+        if (!detached) {
+          // An existing tab can be shown without authorizing it to receive Bot data or tasks.
+          if (purpose === "sidebar" && !bot.history.includes(active.id) &&
+              (!bot.mcpChatWorkspaceId || active.workspaceId === bot.mcpChatWorkspaceId)) {
+            fallback ??= { handle, navigationOnly: true };
+          }
+          continue;
+        }
         // A detached tab can be viewed without taking over the main chat or changing delivery.
         if (!detached.sourceArchived || strictChat) {
-          if (purpose === "sidebar") return handle;
+          if (purpose === "sidebar") return { handle };
           continue;
         }
         assertChatIdle(active);
@@ -727,8 +740,9 @@ export default function contribute(server: PluginServerContext) {
         await bind();
       }
       notify();
-      return handle;
+      return { handle };
     }
+    return fallback;
   }
 
   async function recoverCreatedBotChat(paseo: Paseo, bot: Assistant, cwd: string) {
@@ -748,7 +762,7 @@ export default function contribute(server: PluginServerContext) {
     await store.clearChatCreation(bot.id);
   }
 
-  async function open(paseo: Paseo, bot: Assistant, purpose: "sidebar" | "main" = "main") {
+  async function open(paseo: Paseo, bot: Assistant, purpose: "sidebar" | "main" = "main"): Promise<OpenedChat> {
     const store = await ready;
     const { cwd, existing, state, legacy, reusable, shared } = await chatState(paseo, bot);
     if (reusable && state && (hasDelegationMarkers(state) || await canReuseMain(bot, state))) {
@@ -759,7 +773,7 @@ export default function contribute(server: PluginServerContext) {
         const detached = await detachedDelegation(paseo, store, bot, state);
         if (detached?.sourceArchived) await normalizeDelegationChat(reusable, bot, detached.record);
       }
-      return reusable;
+      return { handle: reusable };
     }
     if (legacy && !legacy.archivedAt && (legacy.activeTurn || legacy.status === "running" || legacy.status === "initializing")) {
       throw new Error("ASSISTANT_BUSY");
@@ -768,7 +782,7 @@ export default function contribute(server: PluginServerContext) {
     if (!created && (!legacy || legacy.archivedAt)) {
       const successor = await reuseBotChat(paseo, bot, cwd, purpose);
       if (successor) {
-        if (bot.agentId) await clearReviewDrafts([bot.agentId]);
+        if (bot.agentId && !successor.navigationOnly) await clearReviewDrafts([bot.agentId]);
         return successor;
       }
     }
@@ -789,7 +803,7 @@ export default function contribute(server: PluginServerContext) {
       });
       await archiveEmptyLegacyWorkspace(paseo, original, cwd);
       notify();
-      return existing;
+      return { handle: existing };
     }
 
     try {
@@ -834,7 +848,7 @@ export default function contribute(server: PluginServerContext) {
         await archiveEmptyLegacyWorkspace(paseo, legacy.workspaceId, cwd);
       }
       notify();
-      return handle;
+      return { handle };
     } finally {
       openingBots.delete(bot.id);
     }
@@ -903,7 +917,7 @@ export default function contribute(server: PluginServerContext) {
     }
     if (usesProfile && !selected?.model) throw new Error("SCHEDULE_EXPLICIT_MODEL_REQUIRED");
     const needsChat = !bot.agentId || (!id && !selected && !bot.agentConfig);
-    const opened = !reviewAgentId && needsChat ? await open(paseo, bot) : null;
+    const opened = !reviewAgentId && needsChat ? (await open(paseo, bot)).handle : null;
     const agentId = reviewAgentId ?? opened?.id ?? bot.agentId;
     if (id && !selected) return { input, agentId };
 
@@ -1636,14 +1650,14 @@ export default function contribute(server: PluginServerContext) {
             return { mcpServers: config.servers.map(mcpSettingsEntry), mcpStatus: await mcpChatStatus(paseo, bot, config) };
           }
           case "open": {
-            const handle = await open(paseo, bot, "sidebar").catch(async (error) => {
+            const { handle, navigationOnly } = await open(paseo, bot, "sidebar").catch(async (error) => {
               const launchError = mcpLaunchError(error);
               if (launchError) throw new Error(launchError);
               if ((await store.readMcp(bot.id)).servers.some(({ enabled }) => enabled) &&
                   !(error instanceof Error && readableErrors.has(error.message))) throw new Error("MCP_OPEN_FAILED");
               throw error;
             });
-            return openResult(paseo, bot.id, handle);
+            return navigationOnly ? agentResult(handle) : openResult(paseo, bot.id, handle);
           }
           case "skills": return { skills: await manageSkills(bot.id, input.change, "user") };
           case "mail": return { mail: await manageMail(bot, input.change) };

@@ -544,6 +544,12 @@ test("the sidebar restores the focused Bot tab when a detached conversation and 
     layout.focusedTabId = "agent_agent";
     await select(main.id);
     layout.focusedTabId = "agent_story";
+    sidebarAgents = [main, { ...detached, metadata: { "personal-assistants.delegated-bot-id": fixture.id } }];
+    await select(detached.id);
+    sidebarAgents = [main, { ...detached, metadata: { ...detached.metadata, "personal-assistants.bot-id": "other" } }];
+    await select(main.id);
+    sidebarAgents = [main, { ...detached, labels: { "paseo.parent-agent-id": "source", "paseo.parent-server-id": "other" } }];
+    await select(main.id);
     sidebarAgents = [main, { ...detached, status: "closed" }];
     await select(detached.id);
     sidebarAgents = [{ ...main, status: "closed" }, detached];

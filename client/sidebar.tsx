@@ -4,8 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useAgent, useAgents, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent, type ViewStyle } from "react-native";
-import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
-import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation";
+import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, sidebarBotId, type Bot, type ReviewScope } from "../shared/bots";
+import { DELEGATION_BOT_KEY } from "../shared/delegation";
 import { readTeamSnapshot, readSidebarValue, writeSidebarValue, sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
 import { botOrderKey, sortSidebarBots } from "./sidebar-order";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
@@ -389,18 +389,12 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     }
   }
   const chats = useAgents({
-    where: a => {
-      if (a.background || a.metadata[TEAM]) return false;
-      if (a.metadata[DELEGATION_BOT_KEY] !== undefined || a.metadata[DELEGATION_TASK_KEY] !== undefined) {
-        return typeof a.metadata[DELEGATION_BOT_KEY] === "string" && typeof a.metadata[DELEGATION_TASK_KEY] === "string";
-      }
-      return !a.parentAgentId && !a.labels["paseo.parent-agent-id"] && typeof a.metadata[BOT_METADATA_KEY] === "string";
-    },
+    where: a => !a.background && !a.metadata[TEAM] && !!sidebarBotId(a, a.hostId),
     orderBy: "createdAt",
     groupBy: a => {
       const state = a.status === "closed" ? "closed" : a.attentionReason === "permission" ? "choice" : a.requiresAttention ? "unread"
         : a.status === "running" || a.status === "initializing" || a.backgroundWork?.count ? "running" : "idle";
-      return [a.workspaceId, "state:" + state, "state:bot:" + (a.metadata[DELEGATION_BOT_KEY] ?? a.metadata[BOT_METADATA_KEY])];
+      return [a.workspaceId, "state:" + state, "state:bot:" + sidebarBotId(a, a.hostId)];
     },
   });
 

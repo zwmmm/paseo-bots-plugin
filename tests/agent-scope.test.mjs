@@ -946,6 +946,38 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
       assert.equal((await rpc({ op: "open", id: bot.id }, { paseo: host })).error, "ASSISTANT_BUSY");
     });
 
+    await t.test("a missing delegation record allows tab navigation but grants no Bot access", async () => {
+      const main = { id: "archived-main", cwd: botCwd, workspaceId, archivedAt: "2026-12-15T00:00:00Z" };
+      const tags = { [DELEGATION_BOT_KEY]: bot.id, [DELEGATION_TASK_KEY]: randomUUID() };
+      const tab = { ...second, id: "draft", labels: {}, metadata: tags, status: "idle" };
+      const items = [main, tab,
+        { ...tab, id: "background", background: true },
+        { ...tab, id: "other-workspace", workspaceId: "other" },
+        { ...tab, id: "other-host", metadata: { ...tags, "personal-assistants.bot-host-id": "other" } },
+        { ...tab, id: "cross-host", labels: { ...first.labels, "paseo.parent-server-id": "other" } },
+        { ...tab, id: "conflicting", metadata: { ...tags, "personal-assistants.bot-id": "primary" } },
+      ];
+      const host = { ...scoped, agents: {
+        list: async () => ({ entries: items.map(agent => ({ agent })) }),
+        ref: id => ({ ...scoped.agents.ref(id), refresh: async () => ({ agent: items.find(agent => agent.id === id) }) }),
+      } };
+      await store.bind(bot.id, main.id, true, workspaceId);
+      const select = async () => (await rpc({ op: "open", id: bot.id }, { paseo: host })).agent?.id;
+      const writes = metadataUpdates.length;
+      assert.equal(await select(), tab.id);
+      assert.equal(await select(), tab.id);
+      tab.labels = first.labels;
+      assert.equal(await select(), tab.id);
+      tab.labels = {};
+      const resume = request(tab.id, tags, { cwd: botCwd, workspaceId, reason: "resume" });
+      await open({ request: resume }, { paseo: host });
+      assert.deepEqual(toolNames(resume), ["bot_connect", ...readers].sort());
+      tab.metadata = { [DELEGATION_BOT_KEY]: bot.id };
+      assert.equal(await select(), tab.id);
+      assert.equal((await store.get(bot.id)).agentId, main.id);
+      assert.equal(metadataUpdates.length, writes);
+    });
+
     await t.test("only verified child turns count, until the last turn ends or closes", async () => {
       const hookAgent = ({ id, cwd, workspaceId, metadata }) => ({
         id, cwd, workspaceId, metadata, background: false, parentAgentId: source.agentId,
