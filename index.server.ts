@@ -646,14 +646,14 @@ export default function contribute(server: PluginServerContext) {
     return { ...agentResult(agent), waitingAgentIds: [...waitingAgentIds] };
   }
 
-  async function archivedDelegation(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant, agent: ListedAgent) {
-    if (agent.archivedAt || agent.background || !isBotMember(store, bot, agent) ||
+  async function detachedDelegation(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant, agent: ListedAgent) {
+    if (agent.archivedAt || agent.background || agent.labels?.["paseo.parent-server-id"] || !isBotMember(store, bot, agent) ||
         agent.metadata?.[EXTRACTOR_METADATA_KEY] !== undefined || agent.metadata?.[scheduleRunKey] !== undefined ||
         agent.labels?.["paseo.schedule-id"] || agent.labels?.["paseo.schedule-run"]) return;
     const record = await (await delegations).detached(agent);
     if (record?.botId !== bot.id || record.source.serverId !== await currentSelfId(paseo)) return;
     const origin = (await paseo.agents.ref(record.source.agentId).refresh())?.agent;
-    if (origin?.archivedAt) return record;
+    return { record, sourceArchived: Boolean(origin?.archivedAt) };
   }
 
   function assertChatIdle(agent: ListedAgent) {
@@ -703,16 +703,19 @@ export default function contribute(server: PluginServerContext) {
     for (const candidate of candidates) {
       const handle = paseo.agents.ref(candidate.id);
       const active = (await handle.refresh())?.agent;
-      if (!active?.workspaceId || active.workspaceId !== candidate.workspaceId || !eligible(active)) continue;
+      if (!active?.workspaceId || active.id !== candidate.id || active.workspaceId !== candidate.workspaceId || !eligible(active)) continue;
       if (!isBotWorkspace(await paseo.workspaces.ref(active.workspaceId).refresh(), cwd, projectRoot)) continue;
       if (hasDelegationMarkers(active)) {
-        // Opening a linked child must keep its parent and result delivery intact.
         if (purpose === "sidebar" && (await (await delegations).identity(active))?.botId === bot.id) return handle;
-        if (strictChat) continue;
-        const retired = await archivedDelegation(paseo, store, bot, active);
-        if (!retired) continue;
+        const detached = await detachedDelegation(paseo, store, bot, active);
+        if (!detached) continue;
+        // A detached tab can be viewed without taking over the main chat or changing delivery.
+        if (!detached.sourceArchived || strictChat) {
+          if (purpose === "sidebar") return handle;
+          continue;
+        }
         assertChatIdle(active);
-        await normalizeDelegationChat(handle, bot, retired);
+        await normalizeDelegationChat(handle, bot, detached.record);
       } else if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
         await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
       }
@@ -753,8 +756,8 @@ export default function contribute(server: PluginServerContext) {
         await store.bind(bot.id, reusable.id, true, shared.id);
       }
       if (hasDelegationMarkers(state)) {
-        const record = await archivedDelegation(paseo, store, bot, state);
-        if (record) await normalizeDelegationChat(reusable, bot, record);
+        const detached = await detachedDelegation(paseo, store, bot, state);
+        if (detached?.sourceArchived) await normalizeDelegationChat(reusable, bot, detached.record);
       }
       return reusable;
     }

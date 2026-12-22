@@ -512,6 +512,55 @@ test("opening a Bot prioritizes choices, unread results, running tabs and then t
   }
 });
 
+test("the sidebar restores the focused Bot tab when a detached conversation and a main chat coexist", async () => {
+  const workspaceId = "studio";
+  const main = { id: opened.id, ref: opened, hostId: "host", workspaceId, provider: "claude", status: "idle",
+    background: false, labels: {}, metadata: { "personal-assistants.bot-id": fixture.id } };
+  const detached = { ...main, id: "story", provider: "custom-provider", ref: { ...opened, id: "story", key: '["host","story"]' },
+    metadata: { "personal-assistants.delegated-bot-id": fixture.id,
+      "personal-assistants.delegation-task-id": "9fc95501-8d4a-42f7-a83b-1ab4aa330b81" } };
+  const tabs = [main, detached].map(({ id }) => ({ id: "agent_" + id, panelId: "paseo/agent", params: { agentId: id } }));
+  const layout = { tabs, focusedTabId: "agent_story" };
+  const composerClient = { workspaceLayout: () => ({ get: () => layout }) };
+  const events = [];
+  async function select(expected) {
+    renderSidebar({ composerClient, openScreen: event => events.push(event.params.agentId) });
+    pressHandlers.get("Ally")();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events.splice(0), [expected]);
+  }
+  try {
+    sidebarAgents = [main, detached];
+    await select(detached.id);
+    const focused = { agent: detached };
+    focusedComposers = [focused];
+    effects = [];
+    renderSidebar({ composerClient: { ...composerClient, composers: ({ agentId }) => agentId === detached.id ? [focused] : [] } });
+    for (const effect of effects) effect()?.();
+    effects = undefined;
+    focusedComposers = [];
+    layout.focusedTabId = null;
+    await select(detached.id);
+    layout.focusedTabId = "agent_agent";
+    await select(main.id);
+    layout.focusedTabId = "agent_story";
+    sidebarAgents = [main, { ...detached, status: "closed" }];
+    await select(detached.id);
+    sidebarAgents = [{ ...main, status: "closed" }, detached];
+    await select(detached.id);
+    sidebarAgents = [main, { ...detached, background: true }];
+    await select(main.id);
+    sidebarAgents = [main, { ...detached, metadata: { ...detached.metadata, "personal-assistants.delegated-bot-id": "other" } }];
+    await select(main.id);
+    sidebarAgents = [main];
+    await select(main.id);
+  } finally {
+    effects = undefined;
+    focusedComposers = [];
+    sidebarAgents = [];
+  }
+});
+
 test("sidebar focus follows a workspace route commit after the destination chat is already focused", () => {
   const { readFocusedAgentKey, subscribeToAgentFocus } = loadModule(resolve(import.meta.dirname, "../client/bot-shortcuts"));
   const location = { pathname: "/h/host/workspace/source" };

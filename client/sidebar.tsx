@@ -5,7 +5,7 @@ import { useAgent, useAgents, useComposers, useHosts, type AgentRef, type Plugin
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent, type ViewStyle } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, type Bot, type ReviewScope } from "../shared/bots";
-import { DELEGATION_BOT_KEY } from "../shared/delegation";
+import { DELEGATION_BOT_KEY, DELEGATION_TASK_KEY } from "../shared/delegation";
 import { readTeamSnapshot, readSidebarValue, writeSidebarValue, sidebarOrder, useAssistantChanges, useAssistantData, useAssistantList, useSidebarOrder, type AssistantData } from "./data";
 import { botOrderKey, sortSidebarBots } from "./sidebar-order";
 import { clearSuspendedMailEvent, subscribeMailEventResume } from "./event-tasks";
@@ -389,13 +389,18 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     }
   }
   const chats = useAgents({
-    where: a => !a.background && a.status !== "closed" && !a.parentAgentId && !a.labels["paseo.parent-agent-id"] &&
-      typeof a.metadata[BOT_METADATA_KEY] === "string" && !a.metadata[TEAM],
+    where: a => {
+      if (a.background || a.metadata[TEAM]) return false;
+      if (a.metadata[DELEGATION_BOT_KEY] !== undefined || a.metadata[DELEGATION_TASK_KEY] !== undefined) {
+        return typeof a.metadata[DELEGATION_BOT_KEY] === "string" && typeof a.metadata[DELEGATION_TASK_KEY] === "string";
+      }
+      return !a.parentAgentId && !a.labels["paseo.parent-agent-id"] && typeof a.metadata[BOT_METADATA_KEY] === "string";
+    },
     orderBy: "createdAt",
     groupBy: a => {
-      const state = a.attentionReason === "permission" ? "choice" : a.requiresAttention ? "unread"
+      const state = a.status === "closed" ? "closed" : a.attentionReason === "permission" ? "choice" : a.requiresAttention ? "unread"
         : a.status === "running" || a.status === "initializing" || a.backgroundWork?.count ? "running" : "idle";
-      return [a.workspaceId, "state:" + state];
+      return [a.workspaceId, "state:" + state, "state:bot:" + (a.metadata[DELEGATION_BOT_KEY] ?? a.metadata[BOT_METADATA_KEY])];
     },
   });
 
@@ -421,12 +426,19 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
       group.items.some(ref => ref.hostId === main.hostId && ref.id === main.id));
     if (!workspace) return main;
     const local = main.hostId === host.id;
-    const tabs = local ? composerClient?.workspaceLayout?.(workspace.key).get().tabs.filter(tab => tab.panelId === "paseo/agent") : undefined;
-    const agents = workspace.items.filter(ref => ref.hostId === main.hostId);
+    const layout = local ? composerClient?.workspaceLayout?.(workspace.key).get() : undefined;
+    const tabs = layout?.tabs.filter(tab => tab.panelId === "paseo/agent");
+    const focused = layout?.focusedTabId && tabs?.find(tab => tab.id === layout.focusedTabId)?.params.agentId;
+    const inState = (ref: AgentRef, state: string) => chats.find(group => group.key === "state:" + state)?.items.includes(ref);
+    const owned = chats.find(group => group.key === "state:bot:" + bot.id);
+    // A stopped provider session can still be the active, unarchived tab in Paseo.
+    const agents = workspace.items.filter(ref => ref.hostId === main.hostId && owned?.items.includes(ref) &&
+      (ref.id === focused || !inState(ref, "closed")));
+    const current = agents.find(ref => ref.id === focused);
+    if (current) return current;
     const ordered = tabs?.length ? tabs.map(tab => agents.find(ref => ref.id === tab.params.agentId)).filter(ref => !!ref) : agents;
     const key = chatKey(main.hostId, workspace.key);
     const last = lastChats.get(key) ?? await readSidebarValue(key).catch(() => null);
-    const inState = (ref: AgentRef, state: string) => chats.find(group => group.key === "state:" + state)?.items.includes(ref);
     const unread = (ref: AgentRef) => bot.unread && (bot.unread.agentId ?? main.id) === ref.id;
     return ordered.find(ref => ref.id === last) ??
       ordered.find(ref => waiting.includes(ref.id) || inState(ref, "choice") || (local && reviewScopes?.get(ref.id)?.draftIds.length) ||
