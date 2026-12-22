@@ -1,5 +1,6 @@
 import { avatarChange, avatarFile, avatarRef, avatarTint, libraryAvatar } from "./avatar.ts";
 import { agentProfileRef } from "./agent-selection.ts";
+import { DELEGATION_BOT_KEY } from "./delegation.ts";
 import { HOST_MAIL_SCOPE, mailChange, mailDraftChange, mailDraftResponse, mailResponse, mailStatus } from "./mail.ts";
 import { mcpSettingsChange, mcpSettingsEntry, mcpReview, mcpStatus } from "./private-mcp.ts";
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
@@ -9,6 +10,26 @@ import { eventConnection, eventTask as eventTriggerTask, eventTaskMutations, eve
 export const BOT_METADATA_KEY = "personal-assistants.bot-id";
 export const BOT_HOST_METADATA_KEY = "personal-assistants.bot-host-id";
 export const defaultBotColor = "#83CBAC";
+
+export function sidebarBotId(agent: {
+  metadata?: Readonly<Record<string, unknown>>;
+  labels?: Readonly<Record<string, string>>;
+  parentAgentId?: string | null;
+}, hostId: string) {
+  const { metadata, labels } = agent;
+  if (!metadata) return;
+  const host = metadata[BOT_HOST_METADATA_KEY];
+  const bot = metadata[BOT_METADATA_KEY];
+  const delegated = metadata[DELEGATION_BOT_KEY];
+  if (host !== undefined && host !== hostId) return;
+  if (bot !== undefined && delegated !== undefined && bot !== delegated) return;
+  const parent = agent.parentAgentId ?? labels?.["paseo.parent-agent-id"];
+  const parentHost = labels?.["paseo.parent-server-id"];
+  if (parentHost && (!parent || parentHost !== hostId)) return;
+  if (parent && !delegated) return;
+  const id = delegated ?? bot;
+  return typeof id === "string" ? id : undefined;
+}
 
 export const portraitChoices = ["bean", "square", "cushion", "bun", "diamond", "arch", "riverStone", "pudding"] as const;
 const portrait = z.enum(portraitChoices);
