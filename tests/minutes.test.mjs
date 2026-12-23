@@ -500,28 +500,81 @@ test("draft language snapshots survive default edits, retries, mode changes and 
   assert.deepEqual((await agent.propose(paseo, bob.agentId)).language, { recognition: "en", output: "english" });
 });
 
-test("native event pages reject absent identity, a changed status and historic sessions before analysis", async (t) => {
-  const { mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+test("a headset can share its name with its output but not another input", async () => {
+  const { isPhysicalInput } = await import("../server/minutes-cli.ts");
+  const output = { _name: "Beats Solo³", coreaudio_device_transport: "coreaudio_device_type_bluetooth", coreaudio_device_output: 2 };
+  const mic = { _name: output._name, coreaudio_device_transport: output.coreaudio_device_transport, coreaudio_device_input: 1 };
+  const matches = (..._items) => isPhysicalInput(output._name, { SPAudioDataType: [{ _items }] });
+  assert.equal(matches(output, mic), true);
+  assert.equal(matches(mic, mic), false);
+  assert.equal(matches(output), false);
+  assert.equal(matches({ ...mic, coreaudio_device_transport: "coreaudio_device_type_virtual" }), false);
+});
+
+async function replayDriver(t) {
+  const { mkdir, mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { randomUUID } = await import("node:crypto");
   const { fileURLToPath } = await import("node:url");
   const { createMinutesCli } = await import("../server/minutes-cli.ts");
   const root = await mkdtemp(join(tmpdir(), "minutes-native-"));
   const previous = process.env.PASEO_BOTS_MINUTES_REPLAY_DIR;
   process.env.PASEO_BOTS_MINUTES_REPLAY_DIR = root;
-  const { driver } = createMinutesCli({ replay: fileURLToPath(new URL("./fixtures/minutes-replay.mjs", import.meta.url)),
-    onDisconnect: async () => {} });
-  const put = (file, value) => writeFile(join(root, file), JSON.stringify(value));
-  let segment;
   t.after(async () => {
-    await segment?.stop();
-    await rm(root, { force: true, recursive: true });
     if (previous === undefined) delete process.env.PASEO_BOTS_MINUTES_REPLAY_DIR;
     else process.env.PASEO_BOTS_MINUTES_REPLAY_DIR = previous;
+    await rm(root, { force: true, recursive: true });
   });
+  const { driver } = createMinutesCli({ replay: fileURLToPath(new URL("./fixtures/minutes-replay.mjs", import.meta.url)),
+    onDisconnect: async () => {} });
   await mkdir(join(root, "output"));
   await writeFile(join(root, "output", "test.md"), "## Transcript\n");
+  return { root, driver };
+}
+
+test("online recording uses a private native route when automatic loopback is unavailable", async t => {
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { randomUUID } = await import("node:crypto");
+  const { root, driver } = await replayDriver(t);
+  const fixture = join(root, "fixture.toml");
+  const flags = join(root, "controls.json");
+  const noLoopback = '{"noLoopback":true,"freeze":true}';
+  await writeFile(flags, noLoopback);
+  await writeFile(fixture, '[recording.sources]\ncall = "Dedicated input"');
+  await assert.rejects(driver.check("online"), /source/);
+  for (const model of [undefined, "medium"]) {
+    const config = '[recording]\ncapture_backend = "cpal"\n' + (model ? '[transcription]\nmodel = "medium"' : "");
+    await writeFile(fixture, config);
+    assert.equal((await driver.check("offline")).backend, "cpal");
+    const segment = await driver.start("online", randomUUID(), { recognition: "en", output: "english" });
+    try {
+      const record = JSON.parse(await readFile(join(root, "recording.json"), "utf8"));
+      assert.equal(record.backend, "core-audio-tap");
+      assert.equal(record.liveModel, model);
+      assert.deepEqual(record.sources, ["Fixture microphone", "auto"]);
+      await writeFile(flags, '{"freeze":true}');
+      await segment.read();
+      assert.equal(await readFile(fixture, "utf8"), config);
+      await writeFile(flags, noLoopback);
+    } finally {
+      await segment.stop();
+    }
+  }
+  await writeFile(flags, '{"noLoopback":true,"denied":true}');
+  await assert.rejects(driver.check("online"), /permission/);
+  await writeFile(flags, '{}');
+  assert.equal((await driver.check("online")).backend, "cpal");
+});
+
+test("native event pages reject absent identity, a changed status and historic sessions before analysis", async (t) => {
+  const { readFile, rm, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { randomUUID } = await import("node:crypto");
+  let segment;
+  t.after(async () => { await segment?.stop(); });
+  const { root, driver } = await replayDriver(t);
+  const put = (file, value) => writeFile(join(root, file), JSON.stringify(value));
   const language = { recognition: "zh", output: "simplified" };
   for (const [flag, issue] of [["virtual", /source/], ["denied", /permission/], ["noSystem", /source/], ["busy", /busy/]]) {
     await put("controls.json", { [flag]: true });
