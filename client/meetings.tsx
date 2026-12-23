@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import * as HostUI from "@getpaseo/plugin/client/ui";
 import { luminance } from "./colors";
-import { meetingDocument } from "./meeting-document";
+import { clock, meetingDocument } from "./meeting-document";
 import { meetingEnvironment, meetingMode, meetingRpc, type MeetingAction, type MeetingRecap, type MeetingSnapshot } from "../shared/meetings";
 import { MinutesLanguageFields } from "./minutes-language";
 import { MinutesConnectRow } from "./connect";
@@ -30,12 +30,6 @@ function primaryTheme(theme: Theme): Theme {
 }
 
 const footer = { ...wrapRow, justifyContent: "flex-end", marginTop: 2 } satisfies ViewStyle;
-
-function clock(ms: number) {
-  const seconds = Math.floor(ms / 1000);
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .map((part) => String(part).padStart(2, "0")).join(":");
-}
 
 function Choice({ theme, label, detail, checked, onPress, compact }: {
   theme: Theme; label: string; detail?: string; checked: boolean; onPress(): void; compact?: boolean;
@@ -171,12 +165,22 @@ function RecapContent({ theme, data, listener, reconnect }: {
     {data.titleSyncFailed && <Status theme={theme} text={t("minutesTitleFailed")} />}
     {data.originalMissing && <Status theme={theme} text={t("minutesOriginalMissing")} />}
     {notes ? HtmlFrame && !failed ?
-      <HtmlFrame html={meetingDocument(notes, times, fontSize, theme.colors)} csp={{ resourceDomains: [], connectDomains: [] }}
+      <HtmlFrame html={meetingDocument(notes, data, fontSize, theme.colors, copy, luminance(theme.colors.surface0) < 0.5)}
+        csp={{ resourceDomains: [], connectDomains: [] }}
         onError={() => setFailed(true)} /> :
-      notes.topics.map((topic, i) => <View key={i} style={{ gap: 6 }}>
-        <ModalText theme={theme} strong wrap>{topic.heading}</ModalText>
-        {topic.items.map((item, j) => <ModalText theme={theme} key={j} wrap>{item.label} · {item.text} {times[index++]}</ModalText>)}
-      </View>) :
+      <>
+        {notes.overview && <View style={{ gap: 6 }}>
+          <ModalText theme={theme} strong wrap>{notes.overview.headline}</ModalText>
+          <ModalText theme={theme} wrap>{notes.overview.summary} {data.overviewMs !== undefined && clock(data.overviewMs)}</ModalText>
+        </View>}
+        {notes.topics.map((topic, i) => <View key={i} style={{ gap: 6 }}>
+          <ModalText theme={theme} strong wrap>{topic.heading}</ModalText>
+          {topic.items.map((item, j) => <ModalText theme={theme} key={j} wrap>
+            {item.kind === "verify" ? copy.verify + " · " : item.kind === "action" ? copy.actions + " · " : ""}
+            {item.label} · {item.text} {times[index++]}
+          </ModalText>)}
+        </View>)}
+      </> :
       data.hasText === false ? <Muted theme={theme}>{copy.empty}</Muted> :
       listener === "interrupted" ? <View style={wrapRow}>
         <Status theme={theme} text={t(reconnect ? "minutesListenerLost" : "minutesExpired")} />

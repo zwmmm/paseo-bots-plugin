@@ -13,15 +13,29 @@ Use the final transcript pages (including verified live fallback) read from sequ
 
 Merge related remarks across pages. Drop filler and repetitions while preserving names, numbers, dates, dependencies and conflicting views. Use neutral attribution when the speaker is unclear.
 
-- Give the meeting a specific title. Summarize the outcome and include time, attendees and background only where supported.
-- Group discussion by topic. Explain the issue, the conclusion and its impact. Separate explicit decisions and consensus from proposals and inferences.
-- Identify risks, blockers, their impact and questions still open. Label suggested remedies as suggestions.
-- For each action, identify the task, owner, deadline and priority. Mark unstated details as unknown. Never invent commitments or metrics.
+- Give the meeting a specific title. In `overview`, lead with the main outcome or open question in `headline`. Use `summary` for a sentence or two on scope, impact and what changed. Cite the main point with `seq`.
+- Group discussion into chronological topics. Set `startSeq` to the first verified line of each topic. Only supply starts for a continuous, ordered discussion. Omit starts if topics overlap, recur or cannot be timed reliably. Never supply timestamps or estimate durations.
+- Include at least one ordinary item per topic. Use a short meaningful label and explain the outcome, reasoning or constraint. Distinguish decisions, proposals, risks, cancellations and deferrals. Retain relevant numbers, units and alternatives.
+- Add `kind: "verify"` for contradictions and unanswered questions. Label the issue and explain what needs confirmation. Never resolve conflicting statements by guessing.
+- Add `kind: "action"` for each agreed task. Put its owner in `label` (or the localized equivalent of "Unassigned") and the task, deadline and priority in `text`. Mark missing deadlines as unspecified. Do not invent commitments.
 
-Cite one supporting original seq per item so the card can show the meeting timestamp. Use concise plain text. Call bot_connect once with app minutes, action meeting_publish, the same meetingId and notes in this shape.
+Use concise plain text. Every `seq` and `startSeq` must come from this meeting's original pages. Do not repeat follow-ups or open questions in the topic body. Call bot_connect once with app minutes, action meeting_publish, the same meetingId and notes in this shape.
 
 ```json
-{"title":"Meeting title","topics":[{"heading":"Topic","items":[{"label":"Decision","text":"Outcome","seq":1}]}]}
+{
+  "title": "Pilot review",
+  "overview": {"headline": "Start with a single team", "summary": "Expand after reviewing feedback.", "seq": 2},
+  "topics": [
+    {"heading": "Rollout", "startSeq": 1, "items": [
+      {"label": "Decision", "text": "One team will test the pilot before wider release.", "seq": 2},
+      {"kind": "verify", "label": "Timing", "text": "Two start dates were proposed. Confirm which applies.", "seq": 3}
+    ]},
+    {"heading": "Feedback", "startSeq": 4, "items": [
+      {"label": "Scope", "text": "Review onboarding issues first.", "seq": 4},
+      {"kind": "action", "label": "Support team", "text": "Collect onboarding feedback by Friday.", "seq": 5}
+    ]}
+  ]
+}
 ```
 
 The card renders the static HTML preview in this chat. End the turn after publication. Do not repeat the notes, HTML or payload in chat. Offer no menus or exports.
