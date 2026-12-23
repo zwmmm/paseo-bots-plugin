@@ -506,6 +506,10 @@ test("a headset can share its name with its output but not another input", async
   const mic = { _name: output._name, coreaudio_device_transport: output.coreaudio_device_transport, coreaudio_device_input: 1 };
   const matches = (..._items) => isPhysicalInput(output._name, { SPAudioDataType: [{ _items }] });
   assert.equal(matches(output, mic), true);
+  const profile = { SPAudioDataType: [{ _items: [output, mic] }] };
+  assert.equal(isPhysicalInput(mic._name, profile, true), false);
+  mic.coreaudio_default_audio_input_device = "spaudio_yes";
+  assert.equal(isPhysicalInput(mic._name, profile, true), true);
   assert.equal(matches(mic, mic), false);
   assert.equal(matches(output), false);
   assert.equal(matches({ ...mic, coreaudio_device_transport: "coreaudio_device_type_virtual" }), false);
@@ -531,6 +535,31 @@ async function replayDriver(t) {
   await writeFile(join(root, "output", "test.md"), "## Transcript\n");
   return { root, driver };
 }
+
+test("meetings follow the system input at segment start and keep the verified microphone until stop", async t => {
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { randomUUID } = await import("node:crypto");
+  const { root, driver } = await replayDriver(t);
+  const fixture = join(root, "fixture.toml");
+  const flags = join(root, "controls.json");
+  const config = '[recording]\ndevice = "Disconnected headset"\n[recording.sources]\nvoice = "Old microphone"';
+  await writeFile(fixture, config);
+  for (const environment of ["offline", "online"]) {
+    await writeFile(flags, '{"freeze":true}');
+    assert.equal((await driver.check(environment)).device, "Fixture microphone");
+    const segment = await driver.start(environment, randomUUID(), { recognition: "en", output: "english" });
+    try {
+      await writeFile(flags, '{"freeze":true,"defaultInput":"Loopback"}');
+      await segment.read();
+      assert.equal(segment.device, "Fixture microphone");
+    } finally {
+      await segment.stop();
+    }
+    await assert.rejects(driver.check(environment), /source/);
+    assert.equal(await readFile(fixture, "utf8"), config);
+  }
+});
 
 test("online recording uses a private native route when automatic loopback is unavailable", async t => {
   const { readFile, writeFile } = await import("node:fs/promises");

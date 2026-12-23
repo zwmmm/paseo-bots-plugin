@@ -42,13 +42,15 @@ if (command === "--version") {
 } else if (command === "preflight-record") {
   const intent = args[args.indexOf("--intent") + 1];
   const call = intent === "call";
-  const route = readFileSync(process.env.MINUTES_CONFIG_PATH, "utf8").includes("core-audio-tap")
+  const recording = parse(readFileSync(process.env.MINUTES_CONFIG_PATH, "utf8")).recording;
+  const input = recording.sources?.voice ?? recording.device ?? flags.defaultInput ?? "Fixture microphone";
+  const route = recording.capture_backend === "core-audio-tap"
     ? "Core Audio Process Tap" : "Fixture route";
   if (call && flags.noLoopback && route === "Fixture route") {
     console.error("Error: audio I/O error: no loopback/system-audio device detected for dual-source capture");
     process.exit(1);
   }
-  output({ intent, input_device: (flags.virtual ? "Loopback" : "Fixture microphone") + (call ? " + " + route : ""),
+  output({ intent, input_device: (flags.virtual ? "Loopback" : input) + (call ? " + " + route : ""),
     microphone_permission: flags.denied ? "denied" : flags.microphone ?? "granted", screen_recording_permission: "granted",
     system_audio_ready: call && !flags.noSystem, allow_degraded: false,
     blocking_reason: flags.lost || flags.noSidecar ? "unavailable" : null, blocking_kind: flags.missingModel ? "model" : null });
