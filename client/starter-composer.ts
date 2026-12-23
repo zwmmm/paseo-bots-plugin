@@ -17,6 +17,20 @@ function composerInput(card: unknown) {
   }
 }
 
+// Paseo clears the composer immediately and restores the trimmed message on failure.
+const submissions = new WeakMap<HTMLTextAreaElement, { content: string; message: string }>();
+
+function beforeEdit(this: HTMLTextAreaElement) {
+  if (this.value !== submissions.get(this)?.message) submissions.delete(this);
+}
+
+function afterEdit(this: HTMLTextAreaElement) {
+  const last = submissions.get(this);
+  if (!last) return;
+  if (this.value === last.content || this.value.startsWith(last.content + "\n")) last.message = this.value;
+  else submissions.delete(this);
+}
+
 export function starterComposer(card: unknown) {
   const input = composerInput(card);
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
@@ -24,11 +38,16 @@ export function starterComposer(card: unknown) {
   const draft = input.value;
   const replace = (value: string) => {
     setValue.call(input, value);
+    input.removeEventListener("input", afterEdit);
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.addEventListener("input", afterEdit);
   };
   return async (content: string) => {
     if (composerInput(card) !== input || input.value !== draft) return false;
-    const text = (draft ? content + "\n\n" + draft : content).replace(/\r\n?/g, "\n");
+    content = content.replace(/\r\n?/g, "\n");
+    const last = submissions.get(input);
+    const retry = last?.content === content && last.message === draft;
+    const text = retry ? draft : draft ? content + "\n\n" + draft : content;
     replace(text);
     await new Promise(requestAnimationFrame);
     if (input.value !== text) return false;
@@ -38,6 +57,8 @@ export function starterComposer(card: unknown) {
       replace(draft);
       return false;
     }
+    submissions.set(input, { content, message: text.trim() });
+    input.addEventListener("beforeinput", beforeEdit);
     send.click();
     return true;
   };
