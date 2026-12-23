@@ -41,7 +41,7 @@ export function StarterChat({ theme, host, data, agentId, workspaceId, navigate 
   };
   return <>
     {draftId && agentId ? <StarterReview {...{ theme, agentId, owner, draftId, name, navigate, open }} hostId={host.id} avatar={avatar(24)} />
-      : <StarterOpening {...{ theme, agentId, workspaceId, navigate, owner, name, open }} hostId={host.id} avatar={avatar(72)} />}
+      : <StarterOpening {...{ theme, agentId, workspaceId, owner, name, open }} hostId={host.id} avatar={avatar(72)} />}
     {team && starterTab && <TeamEditor {...{ theme, team, bots, starterTab, close }} hostId={host.id}
       open={id => void run({ op: "open", id }).then(result => { if (result?.main) navigate(result.main); })} addBot={() => add(true)} />}
     {(adding || (!team && starterTab)) && <Modal open title={adding ? assistant.t("add") : name}
