@@ -59,10 +59,15 @@ async function initialCursor(root: string) {
 
 async function physicalInput(name: string) {
   const { stdout } = await execute("/usr/sbin/system_profiler", ["SPAudioDataType", "-json"], { timeout: 3500 });
+  return isPhysicalInput(name, JSON.parse(stdout));
+}
+
+export function isPhysicalInput(name: string, profile: unknown) {
   const devices = z.object({ SPAudioDataType: z.array(z.object({ _items: z.array(z.object({
     _name: z.string(), coreaudio_device_input: z.number().optional(), coreaudio_device_transport: z.string().optional(),
-  })) })) }).parse(JSON.parse(stdout)).SPAudioDataType.flatMap(group => group._items).filter(item => item._name === name);
-  return devices.length === 1 && Boolean(devices[0].coreaudio_device_input) &&
+  })) })) }).parse(profile).SPAudioDataType.flatMap(group => group._items)
+    .filter(item => item._name === name && (item.coreaudio_device_input ?? 0) > 0);
+  return devices.length === 1 &&
     /^coreaudio_device_type_(builtin|usb|bluetooth|bluetoothle|thunderbolt)$/u.test(devices[0].coreaudio_device_transport ?? "");
 }
 
@@ -118,14 +123,14 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
     const model = z.object({ model: z.string().regex(/^[a-zA-Z0-9._-]+$/u).optional() }).parse(config.transcription ?? {}).model;
     return { config, model };
   }
-  async function route(online: boolean) {
+  async function route(online: boolean, activeBackend?: string) {
     const intent = online ? "call" : "room";
     const config = parse(await optionalFile(configPath) ?? "");
     const recording = z.object({ capture_backend: z.string().default("cpal"), device: z.string().optional(),
       allow_degraded_call_capture: z.boolean().optional(),
       sources: z.object({ voice: z.string().optional(), call: z.string().optional() }).optional(),
     }).parse(config.recording ?? {});
-    const backend = recording.capture_backend.trim().toLowerCase();
+    let backend = recording.capture_backend.trim().toLowerCase();
     if (online && (recording.allow_degraded_call_capture || !["cpal", "core-audio-tap"].includes(backend))) throw new Error("source");
     const voice = recording.sources?.voice || recording.device;
     const call = recording.sources?.call || "auto";
@@ -133,14 +138,26 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
     // the route into a private preflight file, never the user's other settings.
     const dir = await mkdtemp(join(tmpdir(), "minutes-route-"));
     const path = join(dir, "route.toml");
-    let info;
-    try {
+    async function preflight() {
       await writeFile(path, stringify({ recording: { capture_backend: backend, sources: {
         ...(voice && { voice }), ...(online && { call }),
       } } }), { mode: 0o600 });
       const output = await command(["preflight-record", "--intent", intent, "--json"], undefined,
         { ...process.env, MINUTES_CONFIG_PATH: path });
-      info = readiness.parse(JSON.parse(output));
+      return readiness.parse(JSON.parse(output));
+    }
+    let info;
+    try {
+      const automatic = online && backend === "cpal" && call === "auto";
+      if (automatic && activeBackend === "core-audio-tap") backend = activeBackend;
+      info = await preflight().catch(error => {
+        // Minutes 0.45 exits before emitting JSON when no loopback device exists.
+        if (automatic && !activeBackend && error.stderr?.includes("no loopback/system-audio device detected")) {
+          backend = "core-audio-tap";
+          return preflight();
+        }
+        throw error;
+      });
     } catch {
       throw new Error("source");
     } finally {
@@ -193,12 +210,20 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
         const folder = z.object({ model_path: z.string().optional() }).parse(config.transcription).model_path ?? join(root, "models");
         await access(join(folder, "ggml-" + model + ".bin"), constants.R_OK).catch(() => { throw new Error("model"); });
       }
-      const tempConfig = model ? await mkdtemp(join(tmpdir(), "minutes-meeting-")) : undefined;
+      const nativeCall = online && ready.backend === "core-audio-tap";
+      const tempConfig = model || nativeCall ? await mkdtemp(join(tmpdir(), "minutes-meeting-")) : undefined;
       if (tempConfig) {
         env.MINUTES_CONFIG_PATH = join(tempConfig, "config.toml");
         try {
-          const live = z.record(z.string(), z.unknown()).parse(config.live_transcript ?? {});
-          await writeFile(env.MINUTES_CONFIG_PATH, stringify({ ...config, live_transcript: { ...live, model } }), { mode: 0o600 });
+          if (nativeCall) {
+            const recording = z.record(z.string(), z.unknown()).parse(config.recording ?? {});
+            config.recording = { ...recording, capture_backend: ready.backend };
+          }
+          if (model) {
+            const live = z.record(z.string(), z.unknown()).parse(config.live_transcript ?? {});
+            config.live_transcript = { ...live, model };
+          }
+          await writeFile(env.MINUTES_CONFIG_PATH, stringify(config), { mode: 0o600 });
         } catch (error) {
           await rm(tempConfig, { recursive: true, force: true });
           throw error;
@@ -285,7 +310,7 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
         }),
         async read() {
           await verify();
-          const current = await route(online).catch(() => { throw new Error("source"); });
+          const current = await route(online, ready.backend).catch(() => { throw new Error("source"); });
           if (current.input !== ready.input || current.backend !== ready.backend) throw new Error("source");
           const lines = await drain(false);
           // The CLI publishes status just before it appends the corresponding event.

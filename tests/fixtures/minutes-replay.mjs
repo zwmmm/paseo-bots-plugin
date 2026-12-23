@@ -44,6 +44,10 @@ if (command === "--version") {
   const call = intent === "call";
   const route = readFileSync(process.env.MINUTES_CONFIG_PATH, "utf8").includes("core-audio-tap")
     ? "Core Audio Process Tap" : "Fixture route";
+  if (call && flags.noLoopback && route === "Fixture route") {
+    console.error("Error: audio I/O error: no loopback/system-audio device detected for dual-source capture");
+    process.exit(1);
+  }
   output({ intent, input_device: (flags.virtual ? "Loopback" : "Fixture microphone") + (call ? " + " + route : ""),
     microphone_permission: flags.denied ? "denied" : flags.microphone ?? "granted", screen_recording_permission: "granted",
     system_audio_ready: call && !flags.noSystem, allow_degraded: false,
@@ -67,10 +71,12 @@ if (command === "--version") {
   const source = command === "record" ? "recording-sidecar" : "standalone";
   const path = join(root, "live.jsonl");
   writeFileSync(path, "", { mode: 0o600 });
-  const liveModel = process.env.MINUTES_CONFIG_PATH ? parse(readFileSync(process.env.MINUTES_CONFIG_PATH, "utf8")).live_transcript?.model : undefined;
+  const config = process.env.MINUTES_CONFIG_PATH ? parse(readFileSync(process.env.MINUTES_CONFIG_PATH, "utf8")) : {};
+  const liveModel = config.live_transcript?.model;
+  const backend = config.recording?.capture_backend;
   const title = args.find(arg => arg.startsWith("--title="))?.slice(8);
   const pending = record + "." + process.pid;
-  writeFileSync(pending, JSON.stringify({ active: true, title, liveModel, readyAt: Date.now() + (flags.startMs ?? 0), sources, pid: process.pid, session_id: session, source, jsonl_path: path, recognition: args[args.indexOf("--language") + 1] }),
+  writeFileSync(pending, JSON.stringify({ active: true, title, liveModel, backend, readyAt: Date.now() + (flags.startMs ?? 0), sources, pid: process.pid, session_id: session, source, jsonl_path: path, recognition: args[args.indexOf("--language") + 1] }),
     { flag: "wx", mode: 0o600 });
   linkSync(pending, record);
   unlinkSync(pending);
