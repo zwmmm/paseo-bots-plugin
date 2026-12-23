@@ -68,24 +68,25 @@ svg{width:1.15em;height:1.15em;flex:none}
 time,.count{font-size:.91em;font-weight:500;font-variant-numeric:tabular-nums}
 time{white-space:nowrap;color:${colors.foregroundMuted}}
 .hero,.topic,.flag{padding:14px;border-radius:9px;background:var(--tint)}
-.hero{display:flex;align-items:center;gap:12px;padding:20px;background:linear-gradient(110deg,${tones[0][1]} 46%,${tones[1][1]})}
+.hero{display:flex;align-items:center;gap:12px;padding:16px;background:linear-gradient(110deg,${tones[0][1]} 46%,${tones[1][1]})}
 .hero>div{flex:1;min-width:0}.art{width:min(27%,180px);height:auto}
 .band,.ticks{display:flex;gap:2px;justify-content:space-between}
 .band span{height:15px;background:var(--ink);border-radius:3px}
 .ticks{margin-top:4px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(20em,45%)),1fr));gap:12px;margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .grid:first-child{margin-top:0}
+.topic:only-child{grid-column:1/-1}
 .topic p{margin-top:6px}
 h3,h3 time,.topic b,.flag b,.flag svg,.hero time,.topic time,.flag time{color:var(--tone)}
 p time{margin-left:8px}
 .flag{display:flex;gap:9px;margin-top:12px}.flag svg{margin-top:3px}
 li{display:grid;grid-template-columns:minmax(6em,18%) 1fr auto;gap:10px;align-items:baseline;border-top:1px solid ${colors.border};padding:10px 0}
 li:last-child{padding-bottom:0}
-@media(max-width:520px){
+@media(max-width:550px){
 .hero,.topic,.flag{padding:12px}h1{font-size:1.4em}
 .hero{position:relative;display:block}.art{position:absolute;top:4px;right:8px;width:62px}
 .count{min-height:36px;padding-right:62px;flex-wrap:wrap}
-.grid{grid-template-columns:1fr}
+.grid{grid-template-columns:minmax(0,1fr);gap:10px}
 li{grid-template-columns:1fr auto;gap:4px}li span{grid-row:2;grid-column:1/-1}
 }
 </style>`;

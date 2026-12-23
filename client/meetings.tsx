@@ -9,12 +9,12 @@ import { meetingEnvironment, meetingMode, meetingRpc, type MeetingAction, type M
 import { MinutesLanguageFields } from "./minutes-language";
 import { MinutesConnectRow } from "./connect";
 import { meetingOutputCopy, messages } from "./strings";
-import { Button, Field, FieldGroup, FormCard, ModalLoading, ModalText, Muted, Status, UiMetrics,
+import { ActionBar, Button, Field, FieldGroup, FormCard, ModalLoading, ModalText, Muted, Status, UiMetrics,
   row, wrapRow, useFieldLayout, useUiMetrics, type Theme } from "./ui";
 
 const { Icon, Modal, ScrollView } = HostUI;
 const HtmlFrame = (HostUI as typeof HostUI & { HtmlFrame?: ComponentType<{
-  html: string; csp: { resourceDomains: string[]; connectDomains: string[] }; onError(): void;
+  html: string; autoHeight: { max: number }; csp: { resourceDomains: string[]; connectDomains: string[] }; onError(): void;
 }> }).HtmlFrame;
 
 const environments = { online: "minutesOnline", offline: "minutesOffline" } as const;
@@ -166,7 +166,7 @@ function RecapContent({ theme, data, listener, reconnect }: {
     {data.originalMissing && <Status theme={theme} text={t("minutesOriginalMissing")} />}
     {notes ? HtmlFrame && !failed ?
       <HtmlFrame html={meetingDocument(notes, data, fontSize, theme.colors, copy, luminance(theme.colors.surface0) < 0.5)}
-        csp={{ resourceDomains: [], connectDomains: [] }}
+        autoHeight={{ max: 100_000 }} csp={{ resourceDomains: [], connectDomains: [] }}
         onError={() => setFailed(true)} /> :
       <>
         {notes.overview && <View style={{ gap: 6 }}>
@@ -226,7 +226,9 @@ export function MeetingCard(props: PluginTimelineItemProps<{ id: string }>) {
     <UiMetrics compact={layout.compact || layout.platform !== "web"}>
       {!meeting.published && <RecapContent theme={theme} data={meeting.recap} listener={meeting.listener}
         reconnect={meeting.canReconnect ? () => control.mutate({ action: "reconnect", version: meeting.version }) : undefined} />}
-      {meeting.transcriptAvailable && <Button theme={theme} quiet label={t("minutesTranscript")} onPress={() => setShowTranscript(true)} />}
+      {meeting.transcriptAvailable && <ActionBar>
+        <Button theme={theme} quiet label={t("minutesTranscript")} onPress={() => setShowTranscript(true)} />
+      </ActionBar>}
       {viewer}
     </UiMetrics>;
   return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
