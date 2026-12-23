@@ -1400,6 +1400,21 @@ test("custom profile shows the host library, chosen artwork and individual color
   client.clear();
 });
 
+test("Minutes without HtmlFrame retains overview, checks, owners and evidence times", () => {
+  const { MeetingRecapCard } = loadModule(resolve(import.meta.dirname, "../client/meetings"));
+  const notes = { title: "Review", overview: { headline: "Start small", summary: "Test with one team.", seq: 1 },
+    topics: [{ heading: "Pilot", items: [{ kind: "verify", label: "Scope", text: "Pending", seq: 2 },
+      { kind: "action", label: "Lee", text: "Collect results", seq: 3 }] }] };
+  for (const [output, verify, actions] of [["simplified", "待核实", "会后跟进"], ["english", "To verify", "Follow-up"]]) {
+    const data = { notes, output, elapsedMs: 50000, pauses: [], times: [20000, 30000], overviewMs: 10000 };
+    const markup = renderToStaticMarkup(createElement(MeetingRecapCard, { theme, layout: layouts, item: { data } }));
+    const text = markup.replace(/<[^>]+>/g, "");
+    assert.match(text, /Start small.*Test with one team.*00:00:10/);
+    assert.ok(text.includes(verify) && text.includes(actions));
+    assert.match(text, /Scope.*Pending.*00:00:20.*Lee.*Collect results.*00:00:30/);
+  }
+});
+
 test("Minutes shows its connection state under the name and its description below the actions", () => {
   const { ConnectSettings } = loadModule(resolve(import.meta.dirname, "../client/connect"));
   const client = new QueryClient();

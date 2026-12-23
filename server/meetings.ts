@@ -333,8 +333,14 @@ export function createMeetings(driver: MeetingDriver, options: { pollMs?: number
         !run.skillReady || run.view.listener !== "finished" || !run.view.recap || !run.originalRead || run.expires <= Date.now()) return;
     if (run.view.published) return { published: true } as const;
     const times = notes.topics.flatMap(topic => topic.items.map(item => run.times[item.seq]));
-    if (times.some(time => time === undefined)) return;
-    const data = { ...run.view.recap, notes: run.autoTitle || !run.view.title ? notes : { ...notes, title: run.view.title }, times };
+    const overviewMs = notes.overview && run.times[notes.overview.seq];
+    const starts = notes.topics.flatMap(topic => topic.startSeq === undefined ? [] : [run.times[topic.startSeq]]);
+    if (times.some(time => time === undefined) || starts.some(time => time === undefined) ||
+        (notes.overview && overviewMs === undefined)) return;
+    const data = { ...run.view.recap,
+      ...(overviewMs !== undefined && { overviewMs }),
+      ...(starts.length === notes.topics.length && { topicStarts: starts }),
+      notes: run.autoTitle || !run.view.title ? notes : { ...notes, title: run.view.title }, times };
     return { data, async syncTitle() {
       if (!run.autoTitle) return;
       for (const part of run.parts) {

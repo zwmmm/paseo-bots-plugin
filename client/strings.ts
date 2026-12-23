@@ -1488,17 +1488,17 @@ export const messages = defineTranslations({ resources: resources() });
 
 const minutesOutputText = {
   english: {
-    done: "Ended",
+    done: "Ended", topics: "Topics", distribution: "Discussion time", verify: "To verify", actions: "Follow-up",
     excerpts: "Verified transcript", empty: "No verified transcript was available.",
     paused: "Recording paused", gap: "The transcript has missing segments.", unknown: "Range unknown",
   },
   simplified: {
-    done: "已结束",
+    done: "已结束", topics: "议题", distribution: "讨论时间分布", verify: "待核实", actions: "会后跟进",
     excerpts: "已核验转写", empty: "本场会议没有可核验的转写。", paused: "已暂停，期间未录音",
     gap: "转写存在缺段。", unknown: "范围未知",
   },
   traditional: {
-    done: "已結束",
+    done: "已結束", topics: "議題", distribution: "討論時間分布", verify: "待核實", actions: "會後跟進",
     excerpts: "已核驗轉寫", empty: "本場會議沒有可核驗的轉寫。", paused: "已暫停，期間未錄音",
     gap: "轉寫存在缺段。", unknown: "範圍未知",
   },

@@ -17,12 +17,21 @@ export const meetingAction = z.discriminatedUnion("action", [
 ]);
 const evidence = z.object({ segment: z.int().positive(), line: z.int().positive(), elapsedMs: z.int().nonnegative(), text: z.string(), original: z.string().optional() });
 const gaps = z.array(z.object({ from: z.number(), to: z.number() }).nullable()).optional();
-const item = z.strictObject({ label: z.string().trim().min(1).max(60), text: z.string().trim().min(1).max(1200), seq: z.int().positive() });
-const topic = z.strictObject({ heading: z.string().trim().min(1).max(160), items: z.array(item).min(1).max(20) });
-export const meetingNotes = z.strictObject({ title: z.string().trim().min(1).max(160), topics: z.array(topic).min(1).max(20) });
+const seq = z.int().positive();
+const heading = z.string().trim().min(1).max(160);
+const item = z.strictObject({
+  kind: z.enum(["action", "verify"]).optional(),
+  label: z.string().trim().min(1).max(60), text: z.string().trim().min(1).max(1200), seq,
+});
+const topic = z.strictObject({ heading, startSeq: seq.optional(), items: z.array(item).min(1).max(20) });
+export const meetingNotes = z.strictObject({
+  title: heading, topics: z.array(topic).min(1).max(20),
+  overview: z.strictObject({ headline: heading, summary: z.string().trim().min(1).max(600), seq }).optional(),
+});
 export type MeetingNotes = z.infer<typeof meetingNotes>;
 export const meetingRecap = z.object({
   fallback: z.boolean().optional(), titleSyncFailed: z.boolean().optional(),
+  overviewMs: version.optional(), topicStarts: z.array(version).optional(),
   notes: meetingNotes.optional(), times: z.array(version).optional(),
   meetingId: z.uuid(), hasText: z.boolean().optional(), originalMissing: z.boolean().optional(), availableFrom: z.int().positive().optional(), gaps, output: minutesOutput, elapsedMs: z.number(),
   pauses: z.array(z.object({ from: z.number(), to: z.number() })), gap: z.boolean(),
