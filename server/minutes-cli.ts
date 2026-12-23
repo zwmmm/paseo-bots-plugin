@@ -57,17 +57,18 @@ async function initialCursor(root: string) {
   return Number(value);
 }
 
-async function physicalInput(name: string) {
+async function physicalInput(name: string, requireDefault: boolean) {
   const { stdout } = await execute("/usr/sbin/system_profiler", ["SPAudioDataType", "-json"], { timeout: 3500 });
-  return isPhysicalInput(name, JSON.parse(stdout));
+  return isPhysicalInput(name, JSON.parse(stdout), requireDefault);
 }
 
-export function isPhysicalInput(name: string, profile: unknown) {
+export function isPhysicalInput(name: string, profile: unknown, requireDefault = false) {
   const devices = z.object({ SPAudioDataType: z.array(z.object({ _items: z.array(z.object({
+    coreaudio_default_audio_input_device: z.string().optional(),
     _name: z.string(), coreaudio_device_input: z.number().optional(), coreaudio_device_transport: z.string().optional(),
   })) })) }).parse(profile).SPAudioDataType.flatMap(group => group._items)
     .filter(item => item._name === name && (item.coreaudio_device_input ?? 0) > 0);
-  return devices.length === 1 &&
+  return devices.length === 1 && (!requireDefault || devices[0].coreaudio_default_audio_input_device === "spaudio_yes") &&
     /^coreaudio_device_type_(builtin|usb|bluetooth|bluetoothle|thunderbolt)$/u.test(devices[0].coreaudio_device_transport ?? "");
 }
 
@@ -123,16 +124,18 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
     const model = z.object({ model: z.string().regex(/^[a-zA-Z0-9._-]+$/u).optional() }).parse(config.transcription ?? {}).model;
     return { config, model };
   }
-  async function route(online: boolean, activeBackend?: string) {
+  async function route(online: boolean, active?: { backend: string; device: string }) {
     const intent = online ? "call" : "room";
     const config = parse(await optionalFile(configPath) ?? "");
-    const recording = z.object({ capture_backend: z.string().default("cpal"), device: z.string().optional(),
+    const recording = z.object({ capture_backend: z.string().default("cpal"),
       allow_degraded_call_capture: z.boolean().optional(),
-      sources: z.object({ voice: z.string().optional(), call: z.string().optional() }).optional(),
+      sources: z.object({ call: z.string().optional() }).optional(),
     }).parse(config.recording ?? {});
     let backend = recording.capture_backend.trim().toLowerCase();
     if (online && (recording.allow_degraded_call_capture || !["cpal", "core-audio-tap"].includes(backend))) throw new Error("source");
-    const voice = recording.sources?.voice || recording.device;
+    // Omit voice so Minutes resolves the macOS default at each segment start.
+    // Rechecks during capture must probe the microphone passed to the child.
+    const voice = active?.device;
     const call = recording.sources?.call || "auto";
     // preflight-record does not apply record's --source overrides. Project only
     // the route into a private preflight file, never the user's other settings.
@@ -149,10 +152,10 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
     let info;
     try {
       const automatic = online && backend === "cpal" && call === "auto";
-      if (automatic && activeBackend === "core-audio-tap") backend = activeBackend;
+      if (automatic && active?.backend === "core-audio-tap") backend = active.backend;
       info = await preflight().catch(error => {
         // Minutes 0.45 exits before emitting JSON when no loopback device exists.
-        if (automatic && !activeBackend && error.stderr?.includes("no loopback/system-audio device detected")) {
+        if (automatic && !active && error.stderr?.includes("no loopback/system-audio device detected")) {
           backend = "core-audio-tap";
           return preflight();
         }
@@ -168,7 +171,7 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
     if (info.blocking_kind === "model") throw new Error("model");
     const [device, system, extra] = info.input_device.split(" + ");
     if (info.intent !== intent || info.allow_degraded || info.blocking_kind || info.blocking_reason || extra !== undefined ||
-        (online && (!info.system_audio_ready || !system)) || !(simulated ? device === "Fixture microphone" : await physicalInput(device))) {
+        (online && (!info.system_audio_ready || !system)) || !(simulated ? device === "Fixture microphone" : await physicalInput(device, !active))) {
       throw new Error("source");
     }
     if (online && backend === "core-audio-tap" && system !== "Core Audio Process Tap") throw new Error("source");
@@ -310,7 +313,7 @@ export function createMinutesCli({ replay, onDisconnect }: { replay?: string; on
         }),
         async read() {
           await verify();
-          const current = await route(online, ready.backend).catch(() => { throw new Error("source"); });
+          const current = await route(online, ready).catch(() => { throw new Error("source"); });
           if (current.input !== ready.input || current.backend !== ready.backend) throw new Error("source");
           const lines = await drain(false);
           // The CLI publishes status just before it appends the corresponding event.
