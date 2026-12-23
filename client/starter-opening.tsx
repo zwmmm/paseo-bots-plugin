@@ -4,12 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useAgent, useRpc, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { retryStarter, starterRpc, starterTitle, type Command } from "../shared/starters";
+import { starterComposer } from "./starter-composer";
 import { messages } from "./strings";
 import { Button, ModalText, row, useUiMetrics, type Theme } from "./ui";
 import { Text } from "./rnr/text";
 
 type Props = {
-  theme: Theme; agentId?: string; workspaceId?: string; navigate(id: string): void; hostId: string; owner: string; name: string; avatar: ReactNode; open(create: boolean): void;
+  theme: Theme; agentId?: string; workspaceId?: string; hostId: string; owner: string; name: string; avatar: ReactNode; open(create: boolean): void;
 };
 
 export function StarterOpening(props: Props) {
@@ -22,7 +23,7 @@ function AgentOpening(props: Props & { agentId: string }) {
   return <Opening {...props} status={status} />;
 }
 
-function Opening({ theme, agentId, workspaceId, navigate, hostId, owner, name, avatar, open, status }: Props & { status?: string | null }) {
+function Opening({ theme, agentId, workspaceId, hostId, owner, name, avatar, open, status }: Props & { status?: string | null }) {
   const { t } = useTranslation(messages);
   const { target, fontSize, monoFontFamily } = useUiMetrics();
   const { height } = useWindowDimensions();
@@ -33,7 +34,7 @@ function Opening({ theme, agentId, workspaceId, navigate, hostId, owner, name, a
   const [error, setError] = useState("");
   const [attempt, setRetry] = useState<{ revision: number; id: string }>();
   const lock = useRef(false);
-  const request = useRef<string | undefined>(undefined);
+  const card = useRef<View>(null);
   const query = useQuery({ queryKey: ["starters", hostId, owner, "intro", agentId, status], enabled: !sent,
     retry: false, queryFn: () => invoke(agentId ? { op: "intro", owner, agentId } : { op: "get", owner }) });
   const config = query.data?.config;
@@ -49,12 +50,17 @@ function Opening({ theme, agentId, workspaceId, navigate, hostId, owner, name, a
     setError("");
     setRetry(undefined);
     try {
-      const result = await invoke(agentId ? { op: "send", agentId, owner, id: item.id, revision }
-        : { op: "start", workspaceId: workspaceId!, owner, id: item.id, revision,
-          requestId: request.current ??= Date.now() + "-" + Math.random().toString(36).slice(2) });
-      if (result.agentId) {
-        request.current = undefined;
-        navigate(result.agentId);
+      const submit = Platform.OS === "web" ? starterComposer(card.current) : undefined;
+      if (!submit && (Platform.OS === "web" || !agentId)) {
+        setError("starterUnsupported");
+        return;
+      }
+      const selection = { owner, id: item.id, revision };
+      const result = submit ? await invoke({ op: "prepare", ...selection,
+        target: agentId ? { agentId } : { workspaceId: workspaceId! } })
+        : await invoke({ op: "send", agentId: agentId!, ...selection });
+      if (submit && result.content) {
+        if (!await submit(result.content)) setError("starterUnavailable");
         return;
       }
       if (result.started || result.error === "starterStarted") setSent(true);
@@ -71,7 +77,7 @@ function Opening({ theme, agentId, workspaceId, navigate, hostId, owner, name, a
   const colors = theme.colors;
   // Paseo anchors short native timelines to the bottom of the chat.
   const minHeight = Platform.OS === "web" ? undefined : Math.round(height * 0.54);
-  return <View testID="bot-starter" style={{ alignSelf: "center", alignItems: "center", width: "100%", maxWidth: 384,
+  return <View ref={card} testID="bot-starter" style={{ alignSelf: "center", alignItems: "center", width: "100%", maxWidth: 384,
     minHeight, paddingVertical: target === 44 ? 32 : 56 }}>
     {items.length ? <Pressable accessibilityRole="button" accessibilityLabel={t("starterEdit")} onPress={edit}
       onHoverIn={() => setHover(true)} onHoverOut={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>

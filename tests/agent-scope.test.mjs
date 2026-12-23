@@ -176,24 +176,26 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
     await unlink(join(home, "plugin-data", "personal-assistants", "assistants.json"));
   });
   await rpc({ op: "list" }, { paseo });
-  await t.test("draft starters resolve only a matching private Bot workspace", async () => {
+  await t.test("shortcut preparation checks the workspace or chat before returning the saved instruction", async () => {
     const starters = handlers.get("starters");
     const snapshot = { id: workspace.id, background: true, workspaceDirectory: cwd, projectRootPath: root };
-    const messages = [];
-    const tab = { ...paseo.agents.ref("fresh"), send: async text => messages.push(text) };
-    const context = { paseo: { ...paseo, workspaces: { ref: () => ({
-      refresh: async () => snapshot, agents: { create: async () => tab },
-    }) } } };
+    const context = { paseo: { ...paseo, workspaces: { ref: () => ({ refresh: async () => snapshot }) } } };
     const input = { op: "workspace", workspaceId: workspace.id };
     assert.equal((await starters(input, context)).owner, "bot:primary");
     const owner = "bot:primary";
     const { config } = await starters({ op: "save", owner, revision: 0, items: [{ name: "Daily", content: "Review the calendar." }] }, context);
-    const start = { ...input, op: "start", owner, id: config.items[0].id, revision: 1, requestId: randomUUID() };
-    assert.equal((await starters({ ...start, owner: "team:primary" }, context)).error, "starterUnavailable");
-    assert.equal((await starters({ ...start, revision: 0 }, context)).error, "starterStale");
-    assert.deepEqual(await starters(start, context), { agentId: "fresh" });
-    assert.deepEqual(messages, ["Review the calendar."]);
+    const prepare = { op: "prepare", target: { workspaceId: workspace.id }, owner, id: config.items[0].id, revision: 1 };
+    assert.equal((await starters({ ...prepare, owner: "team:primary" }, context)).error, "starterUnavailable");
+    assert.equal((await starters({ ...prepare, revision: 0 }, context)).error, "starterStale");
+    assert.deepEqual(await starters(prepare, context), { content: "Review the calendar." });
+    const chat = { ...prepare, target: { agentId: "fresh" } };
+    assert.deepEqual(await starters(chat, context), { content: "Review the calendar." });
+    assert.equal((await starters({ ...chat, owner: "team:primary" }, context)).error, "starterUnavailable");
+    reportEntries.push({ item: { type: "user_message", text: "Already sent" } });
+    assert.deepEqual(await starters(chat, context), { started: true });
+    reportEntries.pop();
     snapshot.background = false;
+    assert.equal((await starters(prepare, context)).error, "starterUnavailable");
     assert.equal((await starters(input, context)).owner, undefined);
   });
   assert.equal(typeof createBefore, "function", "agent.create.before hook must be registered");

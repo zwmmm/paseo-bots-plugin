@@ -2204,10 +2204,7 @@ export default function contribute(server: PluginServerContext) {
       const store = await ready;
       const profile = team ?? (await store.list()).find(bot => store.workspace(bot.id) === cwd);
       if (!profile || profile.archivedAt) return;
-      return {
-        owner: (team ? "team:" : "bot:") + profile.id,
-        config: () => profile.agentConfig ? resolveAgentSelection(p, cwd, profile.agentConfig) : selectAgentConfig(p.providers, cwd),
-      };
+      return (team ? "team:" : "bot:") + profile.id;
     },
     async available(owner) {
       const [kind, id] = owner.split(":");

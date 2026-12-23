@@ -1,9 +1,9 @@
 import { missingTimelineItems } from "./timeline.ts";
 import { selectAgentConfig } from "./agent-config.ts";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
-import type { PaseoApi, PaseoAgentConfig } from "@getpaseo/client";
+import type { PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
-import { starterRpc, STARTER_ROW, type StarterResult } from "../shared/starters.ts";
+import { retryStarter, starterRpc, STARTER_ROW, type StarterResult } from "../shared/starters.ts";
 import { createStarters, deliverStarter, ensureIntro, started } from "./starters.ts";
 import { createKeyedSerialQueue } from "./serial-queue.ts";
 
@@ -11,7 +11,7 @@ export const starterGuidance = "For explicit conversation starter requests use b
 export function installStarters(server: PluginServerContext, deps: {
   root: Promise<string>;
   owner(p: PaseoApi, agentId: string): Promise<string | undefined>;
-  workspace(p: PaseoApi, id: string): Promise<{ owner: string; config(): Promise<PaseoAgentConfig> } | undefined>;
+  workspace(p: PaseoApi, id: string): Promise<string | undefined>;
   available(owner: string): Promise<boolean>;
   userTurn(p: PaseoApi, agentId: string): Promise<void>;
   self(p: PaseoApi): Promise<string>;
@@ -72,21 +72,17 @@ export function installStarters(server: PluginServerContext, deps: {
         return await deps.forward(input.hostId, starterRpc.name, { ...input, hostId: undefined }) as StarterResult;
       }
       const store = await db;
-      if (input.op === "workspace") return { owner: (await deps.workspace(paseo, input.workspaceId))?.owner };
+      if (input.op === "workspace") return { owner: await deps.workspace(paseo, input.workspaceId) };
       const { owner, op } = input;
-      if (op === "start") {
-        const workspace = await deps.workspace(paseo, input.workspaceId);
-        if (workspace?.owner !== owner) throw Error("starterUnavailable");
-        const list = await store.get(owner);
-        if (list.revision !== input.revision || !list.items.some(item => item.id === input.id)) throw Error("starterStale");
-        const agent = await paseo.workspaces.ref(input.workspaceId).agents.create({
-          config: await workspace.config(), idempotencyKey: "starter:" + owner + ":" + input.id + ":" + input.revision + ":" + input.requestId,
-        });
-        return await queue(agent.id)(async () => {
-          if (await deps.owner(paseo, agent.id) !== owner) throw Error("starterUnavailable");
-          if (!await started(agent)) await deliverStarter(agent, await store.get(owner), input.revision, input.id);
-          return { agentId: agent.id };
-        });
+      if (op === "prepare") {
+        const { target } = input;
+        if ("agentId" in target) {
+          if (await deps.owner(paseo, target.agentId) !== owner) throw Error("starterUnavailable");
+          if (await started(paseo.agents.ref(target.agentId))) return { started: true };
+        } else if (await deps.workspace(paseo, target.workspaceId) !== owner) throw Error("starterUnavailable");
+        const item = retryStarter(await store.get(owner), input);
+        if (!item) throw Error("starterStale");
+        return { content: item.content };
       }
       if (op === "get" || op === "save") {
         if (!await deps.available(owner)) throw Error("starterUnavailable");
