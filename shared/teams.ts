@@ -1,13 +1,11 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { botAgentConfig, type Bot } from "./bots.ts";
+import { botAgentConfig, teamPreview, type Bot } from "./bots.ts";
 
 export const TEAM = "personal-assistants.team";
 export const MIN_TEAM_MEMBERS = 2;
 export const TEAM_ROW = "team-row";
-export const profileSchema = z.object({
-  name: z.string().max(120),
-  members: z.array(z.string()),
+export const profileSchema = teamPreview.pick({ name: true, members: true }).extend({
   instructions: z.string().max(16000),
   agentConfig: botAgentConfig.nullable().optional(),
 });
@@ -96,6 +94,7 @@ export function validateTeam(profile: TeamProfile, bots: Pick<Bot, "id" | "archi
 }
 export const teamRow = z.object({ kind: z.enum(["intro", "post", "draft", "member", "progress"]), id: z.string() });
 export const teamInput = z.object({
+  hostId: z.string().min(1).optional(),
   op: z.enum([
     "list",
     "save",
@@ -123,6 +122,9 @@ export const teamInput = z.object({
   target: z.string().optional(),
   confirmed: z.boolean().optional(),
 });
+export function isTeamSidebarRequest({ op, id }: z.infer<typeof teamInput>) {
+  return op === "list" || (!!id && ["open", "save", "archive", "restore"].includes(op));
+}
 export const teamRpc = defineRpc({
   name: "teams",
   input: teamInput,

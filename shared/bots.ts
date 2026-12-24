@@ -104,6 +104,11 @@ const memory = z.object({
   accessCount: z.number().int().min(0),
   history: z.array(memoryHistoryItem),
 });
+export const teamPreview = z.object({
+  id: z.uuid(), name: z.string().max(120), members: z.array(z.string()),
+  agentId: z.string().optional(), archivedAt: z.string().optional(),
+});
+export type TeamPreview = z.infer<typeof teamPreview>;
 const bot = profileResult.extend({
   avatar: avatarRef.optional(),
   name: storedName, role: storedRole, memoryEnabled: z.boolean().default(true), id: botId, primary: z.boolean(), agentId: id.nullable(),
@@ -293,6 +298,7 @@ export const assistantRpc = defineRpc({
   ]),
   output: z.object({
     avatars: z.array(libraryAvatar).optional(),
+    teamPreviews: teamPreview.extend({ hostId: id.optional() }).array().optional(),
     avatarJson: z.string().optional(), agentOptions: agentOptions.optional(), bots: z.array(bot).optional(), bot: bot.optional(), agent: agentRef.optional(), memories: z.array(memory).optional(),
     waitingAgentIds: z.array(id).optional(),
     memoryEnabled: z.boolean().optional(),

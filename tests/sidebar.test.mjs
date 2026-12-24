@@ -295,6 +295,75 @@ test("a background host failure leaves cached assistants visible without a list 
   assert.doesNotMatch(markup, /hostListFailed|retry|aria-label="loading"/);
 });
 
+test("switching the sidebar host keeps both rosters and archives and opens the owning Team chat", async () => {
+  const { fetchAssistantList, connectAssistantHost } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const client = new QueryClient();
+  const archivedAt = "2026-12-14T00:00:00.000Z";
+  const home = { serverId: "home", label: "Home", status: "online" };
+  const hosts = [...hostSummaries, home];
+  const calls = new Map([
+    ["host", async () => ({ bots: [fixture, { ...fixture, id: "old", name: "Atlas", archivedAt }] })],
+    ["home", async () => ({ bots: [{ ...fixture, name: "June", hostId: "home" },
+      { ...fixture, hostId: "home", id: "old", name: "Orion", archivedAt }] })],
+  ]);
+  const studio = { id: "shared", name: "Studio", members: ["primary", "old"] };
+  client.setQueryData(["teams", "host"], { teams: [studio, { ...studio, id: "past", name: "Alumni", archivedAt }] });
+  client.setQueryData(["teams", "home"], { teams: [{ ...studio, name: "Garden" }] });
+  const owner = connectAssistantHost({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "host" } }) } },
+    rpc: async (contract, input) => contract.name === "teams" && input.op === "open" && input.id === "shared"
+      ? { main: "studio-chat" } : { error: "teamInvalid" },
+  });
+  const visits = [];
+  try {
+    for (const directory of [hosts, [...hosts].reverse()]) {
+      const list = await fetchAssistantList(calls, directory);
+      client.setQueryData(["assistants", "list"], list);
+      pressHandlers.clear();
+      const markup = renderSidebar({ host: { id: directory[0].serverId }, openScreen: event => visits.push(event.params) }, client);
+      assert.match(markup, /June.*Ally.*Garden.*Studio/);
+      assert.match(markup, /archivedBots \(3\)/);
+      assert.doesNotMatch(markup, /Atlas|Orion|Alumni/);
+    }
+    pressHandlers.get("teamLabel")();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(visits, [{ agentId: "studio-chat", serverId: "host" }]);
+    client.setQueryData(["teams", "host"], { teams: [] });
+    const cleared = renderSidebar({ host: { id: "home" } }, client);
+    assert.doesNotMatch(cleared, /Studio/);
+    assert.match(cleared, /archivedBots \(2\)/);
+  } finally {
+    owner.disconnect();
+    client.clear();
+  }
+});
+
+test("a fresh device can see a linked host's offline Teams and archived Bots until the owner responds", async () => {
+  const { fetchAssistantList } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const client = new QueryClient();
+  const archivedAt = "2026-12-14T00:00:00.000Z";
+  const peer = { hostId: "peer", offline: true };
+  const studio = { ...peer, id: "studio", name: "Studio", members: ["primary"] };
+  const cached = {
+    registeredHostIds: ["host", "peer"], reachableHostIds: ["host"],
+    bots: [fixture, { ...fixture, ...peer, name: "Atlas", archivedAt }],
+    teamPreviews: [studio, { ...studio, id: "past", name: "Alumni", archivedAt }],
+  };
+  const key = ["assistants", "list"];
+  const calls = new Map([["host", async () => cached]]);
+  const offline = await fetchAssistantList(calls, hostSummaries);
+  client.setQueryData(key, offline);
+  const markup = renderSidebar({}, client);
+  assert.match(markup, /Studio · offline/);
+  assert.match(markup, /archivedBots \(2\)/);
+  assert.doesNotMatch(markup, /Atlas|Alumni|Studio · settings/);
+  calls.set("peer", async () => ({ bots: [] }));
+  client.setQueryData(key, await fetchAssistantList(calls, hostSummaries, offline));
+  client.setQueryData(["teams", "peer"], { teams: [] });
+  assert.doesNotMatch(renderSidebar({}, client), /Studio|archivedBots/);
+  client.clear();
+});
+
 test("a fresh sidebar cache restores the last successful list from local storage", () => {
   const { connectAssistantHost } = loadModule(resolve(import.meta.dirname, "../client/data"));
   const stored = new Map();
@@ -340,7 +409,12 @@ test("a fresh sidebar cache restores the last successful list from local storage
     assert.match(warm, /archivedBots \(2\)/);
     assert.doesNotMatch(warm, /Retired|PastTeam|paseo-bot-status-running/);
     assert.doesNotMatch([...stored.values()].join(), /Private/);
+    const linked = renderSidebar({ host: { id: "peer", label: "Peer" } }, new QueryClient());
+    assert.match(linked, /Studio · offline/);
+    assert.match(linked, /archivedBots \(2\)/);
+    firstSession.setQueryData(key, { bots: [], registeredHostIds: ["peer"] });
     assert.doesNotMatch(renderSidebar({ host: { id: "peer", label: "Peer" } }, new QueryClient()), /Studio/);
+    firstSession.setQueryData(key, { bots: [ally, river, retired], registeredHostIds: ["host"] });
     firstSession.setQueryData(teamKey, { teams: [] });
     const cleared = renderSidebar({}, new QueryClient());
     assert.doesNotMatch(cleared, /Studio/);
@@ -1041,6 +1115,53 @@ test("the sidebar selects the bot whose native chat is focused", () => {
   }
 });
 
+test("a Bot archived on another host leaves the grid without waiting for the polling interval", async () => {
+  const { connectAssistantHost, useAssistantChanges } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const listeners = new Set();
+  let bot = { ...fixture, hostId: "peer", name: "Atlas" };
+  hostSummaries.push({ serverId: "peer", label: "Peer", status: "online" });
+  const peer = connectAssistantHost({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "peer" } }) } },
+    rpc: async () => ({ bots: [bot] }),
+    subscribe(contract, _, notify) {
+      if (contract.name === "assistant-changes") listeners.add(notify);
+      return Object.assign(() => listeners.delete(notify), { ready: Promise.resolve() });
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const key = ["assistants", "list"];
+  const client = new QueryClient();
+  const observer = new query.QueryObserver(client, { queryKey: key, queryFn: async () => ({ bots: [fixture, bot] }) });
+  const stop = observer.subscribe(() => {});
+  const cleanup = [];
+  function Probe() {
+    useAssistantChanges("host", ["host", "peer"]);
+    return null;
+  }
+  try {
+    await observer.refetch();
+    effects = [];
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Probe)));
+    for (const effect of effects) cleanup.push(effect());
+    effects = undefined;
+    assert.match(renderSidebar({}, client), /Atlas/);
+    bot = { ...bot, archivedAt: "2026-12-14T00:00:00.000Z" };
+    for (const notify of listeners) notify({ changed: true, target: "list" });
+    await new Promise(resolve => setImmediate(resolve));
+    const updated = renderSidebar({}, client);
+    assert.doesNotMatch(updated, /Atlas/);
+    assert.match(updated, /Ally/);
+    assert.match(updated, /archivedBots \(1\)/);
+  } finally {
+    effects = undefined;
+    for (const dispose of cleanup) dispose?.();
+    stop();
+    peer.disconnect();
+    hostSummaries.pop();
+    client.clear();
+  }
+});
+
 test("a task event refreshes only the tasks of the changed bot", () => {
   const list = ["assistants", "list"];
   const tasks = ["assistants", fixture.id, "tasks"];
@@ -1068,7 +1189,7 @@ test("combines host snapshots consistently when the contribution switches hosts"
   const officeResult = await fetchAssistantList(calls, configuredHosts);
   const homeResult = await fetchAssistantList(new Map([...calls].reverse()), configuredHosts, officeResult);
   assert.deepEqual(homeResult, officeResult);
-  assert.deepEqual(homeResult.bots.map(({ name }) => name), ["Ally", "Home Ally"]);
+  assert.deepEqual(homeResult.bots.map(({ name }) => name), ["Home Ally", "Ally"]);
 
   // The owner's empty list is authoritative even if a peer still has its cached row.
   calls.set("home", async () => ({ ...homeOnly, bots: [] }));

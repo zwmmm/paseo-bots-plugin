@@ -13,6 +13,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import {
   TEAM,
   TEAM_ROW,
+  isTeamSidebarRequest,
   teamRpc,
   profileSchema,
   validateTeam,
@@ -23,6 +24,7 @@ import {
   type Progress,
 } from "../shared/teams.ts";
 import { createJsonStore } from "./json-file.ts";
+import { teamPreview } from "../shared/bots.ts";
 import { missingTimelineItems } from "./timeline.ts";
 import { createKeyedSerialQueue } from "./serial-queue.ts";
 import { resolveAgentSelection, selectAgentConfig } from "./agent-config.ts";
@@ -46,6 +48,8 @@ import type { Assistant } from "./store";
 type State = { teams: Team[]; sessions: Discussion[]; drafts: Draft[] };
 type Dependencies = {
   root: Promise<string>;
+  self(p: PaseoApi): Promise<string>;
+  forward(host: string, method: string, input: unknown): Promise<unknown>;
   list(): Promise<Assistant[]>;
   memory(id: string): Promise<{ tools: PluginSessionOpenRequest["tools"]; prompt: string }>;
   workspace(p: PaseoApi, cwd: string): Promise<{ id: string }>;
@@ -328,6 +332,10 @@ export function installTeams(server: PluginServerContext, deps: Dependencies) {
   }
   async function rpc(input: z.infer<typeof teamRpc.input>, p: PaseoApi): Promise<TeamResult> {
     const { op, id, main, target, version } = input;
+    if (input.hostId && input.hostId !== await deps.self(p)) {
+      if (!isTeamSidebarRequest(input)) throw Error("teamUnavailable");
+      return await deps.forward(input.hostId, teamRpc.name, { ...input, hostId: undefined }) as TeamResult;
+    }
     const state = await read();
     const draftForChat = (s: State) => valid(s.drafts.find(x => x.id === id && x.agentId === main));
     const d = state.sessions.find(x => x.main === main);
@@ -837,5 +845,6 @@ export function installTeams(server: PluginServerContext, deps: Dependencies) {
     const team = d && s.teams.find(t => t.id === d.team && !t.archivedAt && t.workspace === workspaceId);
     if (team && cwd === await path(team.id)) return team.id;
   }
-  return { created: kick, memoryTeam, activeTeam, mainTeam, showDraft, tag, prepare, proposal, propose, before, after, event, archive, remove, member, recover };
+  const previews = async () => teamPreview.array().parse((await read()).teams);
+  return { created: kick, previews, memoryTeam, activeTeam, mainTeam, showDraft, tag, prepare, proposal, propose, before, after, event, archive, remove, member, recover };
 }
