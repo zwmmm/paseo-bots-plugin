@@ -7,7 +7,8 @@ export const meetingEnvironment = z.enum(["online", "offline"]);
 export const meetingMode = z.enum(["listen", "called", "join"]);
 export const meetingState = z.enum(["draft", "cancelled", "checking", "active", "interrupted", "stopping", "processing", "stopFailed", "paused", "done"]);
 export const meetingIssue = z.enum(["busy", "disconnected", "unsupported", "model", "permission", "source", "binding", "interrupted", "stop", "stale"]);
-export const meetingTitle = z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\u2028\u2029]+$/u);
+// Cc is U+0000–U+001F and U+007F–U+009F. Spell it out: tool schemas reject \p{}.
+export const meetingTitle = z.string().trim().min(1).max(160).regex(/^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]+$/u);
 const version = z.int().nonnegative();
 export const meetingAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("start"), version, title: meetingTitle.optional(), defaultTitle: meetingTitle.optional(), environment: meetingEnvironment, mode: meetingMode, language: minutesLanguage.optional() }),
