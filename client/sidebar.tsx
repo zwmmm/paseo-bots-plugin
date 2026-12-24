@@ -491,6 +491,11 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
 
   const keys = tiles.map(({ key }) => key);
   const drag = useBotGridDrag(keys, JSON.stringify([gridWidth, fontSize, target, keys]), canDrop, moveBot);
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web") return;
+    const measured = (drag.grid.current as unknown as HTMLElement | null)?.getBoundingClientRect().width;
+    if (measured) setGridWidth(measured);
+  }, [drag.grid]);
 
   function selectBot(target: ShortcutTarget) {
     if (typeof target === "number") {
