@@ -190,6 +190,8 @@ test("memory extractor skips explicit memory and Bot creation tools and processe
   for (const [name, type, shouldRun, mcp] of [
     ["bot_mem_upsert", "tool_call", false],
     ["bot_import", "tool_call", false],
+    ["paseo.bot_export", "tool_call", false],
+    ["mcp__paseo__bot_import_file", "tool_call", false],
     ["bot_create", "tool_call", false],
     ["paseo.bot_mem_upsert", "tool_call", false],
     ["mcp__paseo__bot_mem_forget", "tool_use", false],

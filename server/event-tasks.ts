@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, rm, stat } from "node:fs/promises";
 import type { MailSnapshot, MailTrigger } from "../shared/mail.ts";
 import { join } from "node:path";
-import { githubTrigger, type EventTask, type EventTaskMutation } from "../shared/event-tasks.ts";
+import { githubTrigger, type EventTask, type EventTaskConfig, type EventTaskMutation } from "../shared/event-tasks.ts";
 import { createJsonStore, readJson, writeJson } from "./json-file.ts";
 
 export type MailCursor = { kind: "imap"; validity: string; uid: number } |
@@ -107,6 +107,13 @@ export function createEventTasks(root: string, onActivityChange?: () => void) {
     hasExternal: async () => (await read()).tasks.some(({ trigger }) => isHttp(trigger)),
     list: async (botId: string) => (await read()).tasks.filter((task) => task.botId === botId).map(publicTask),
     get: async (botId: string, id: string, revision?: number) => publicTask(owned(await read(), botId, id, revision)),
+    importPaused: (botId: string, tasks: EventTaskConfig[]) => mutate((state) => {
+      for (const { trigger, agent, prompt } of tasks) {
+        state.tasks.push({ trigger, agent, prompt, botId, id: randomUUID(), revision: 1,
+          enabled: false, secret: randomBytes(32).toString("hex") });
+      }
+      return true;
+    }),
     change: async (botId: string, change: EventTaskMutation, newId: string = randomUUID(), mailCursor?: MailCursor): Promise<EventTask> => {
       const result = await mutate((state) => {
         if (change.action === "create_event_task") {

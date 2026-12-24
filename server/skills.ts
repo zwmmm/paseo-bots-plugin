@@ -319,6 +319,18 @@ export function createSkills(workspace: string, protectedRoot?: string) {
 
   return {
     list,
+    async packageSkills() {
+      return (await list()).map(({ id, source, url, revision, enabled }) => ({
+        path: join(enabled ? activePath : inactivePath, check(id)), info: { id, source, url, revision, enabled },
+      }));
+    },
+    async installPackaged(skill: Pick<Skill, "id" | "source" | "url" | "revision" | "enabled">, copy: (destination: string) => Promise<void>) {
+      const { id, source, url, revision, enabled } = skill;
+      const path = join(enabled ? activePath : inactivePath, check(id));
+      await ensureDestination(path);
+      await copy(path);
+      await saveSource(id, { source, url, revision });
+    },
     available: async () => (await list(false)).map(({ id, description }) => ({ id, description })),
     readEnabled: async (id: string) => {
       const path = await locate(id);

@@ -9,6 +9,7 @@ type Package = ReturnType<ReturnType<typeof createBotImports>["get"]>;
 type CreationDraft = { skills?: (NewBotSkill & { description: string })[]; tasks?: NewBotTaskReview[] };
 export type BotCreation = {
   importRef?: string;
+  restore?: (profile: Profile) => Promise<Assistant>;
   skills?: NewBotSkill[];
   tasks?: NewBotTask[];
   validateTask?(task: SaveTask): Promise<void>;
@@ -127,7 +128,7 @@ export async function prepareBotCreation(store: ReturnType<typeof createStore>, 
             throw new BotCreationTaskError(index, error);
           }
         }
-        created = await store.create(profile, {
+        created = input.restore ? await input.restore(profile) : await store.create(profile, {
           signal: source?.signal,
           prepare: drafts.length ? async (workspace) => {
             const writer = createSkills(workspace);

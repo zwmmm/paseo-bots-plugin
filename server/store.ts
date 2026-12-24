@@ -89,7 +89,7 @@ export function createStore(root: string, seedOnRead = true, directory = async (
     const json = await readJson(avatarPath(source), "");
     return renderAvatar(json, directory, tint).catch(() => { throw new Error("AVATAR_INVALID"); });
   }
-  async function saveAvatar(bots: StoredAssistant[], bot: StoredAssistant, change?: AvatarChange, signal?: AbortSignal) {
+  async function saveAvatar(bots: StoredAssistant[], bot: StoredAssistant, change?: AvatarChange & { tint?: string }, signal?: AbortSignal) {
     if (change && change.expected !== (bot.avatar?.revision ?? null)) throw new Error("AVATAR_CONFLICT");
     if (change && "source" in change) {
       const { source, tint } = change;
@@ -98,7 +98,15 @@ export function createStore(root: string, seedOnRead = true, directory = async (
       bot.avatar = { revision: randomUUID(), name, source, tint };
     } else if (change?.file) {
       const { id, name } = await uploadAvatar(change.file);
-      bot.avatar = { revision: id, name, source: id };
+      bot.avatar = { revision: id, name, source: id, ...(change.tint && { tint: change.tint }) };
+      try {
+        await save(bots, signal);
+      } catch (error) {
+        await writeJson(libraryFile, (await library()).filter(item => item.id !== id), { flush: true });
+        await rm(avatarPath(id), { force: true });
+        throw error;
+      }
+      return;
     } else if (change && bot.avatar) {
       await library();
       delete bot.avatar;
@@ -146,10 +154,10 @@ export function createStore(root: string, seedOnRead = true, directory = async (
       await sourceEntry(source);
       return artwork(source, tint);
     }),
-    readAvatar: (id: string, revision: string) => serialized(async () => {
+    readAvatar: (id: string, revision: string, original = false) => serialized(async () => {
       const { avatar } = find(await read(), id);
       if (avatar?.revision !== revision) throw new Error("AVATAR_CONFLICT");
-      return artwork(avatar.source ?? revision, avatar.tint);
+      return artwork(avatar.source ?? revision, original ? undefined : avatar.tint);
     }),
     readMcp: (id: string) => serialized(async () => find(await read(), id).privateMcp ?? { revision: 0, servers: [] }),
     writeMcp: (id: string, revision: number, config: McpConfig) => mutate((bots) => {
@@ -164,14 +172,15 @@ export function createStore(root: string, seedOnRead = true, directory = async (
     clearChatCreation: (id: string) => rm(chatCreation(id), { force: true }),
     create: (
       profile: Pick<Profile, "name"> & Partial<Profile> & { memoryEnabled?: boolean },
-      { prepare, signal, avatar }: { avatar?: AvatarChange; prepare?: (workspace: string) => Promise<void>; signal?: AbortSignal } = {},
+      { prepare, signal, avatar, privateMcp }: { avatar?: AvatarChange & { tint?: string }; privateMcp?: McpConfig;
+        prepare?: (workspace: string, id: string) => Promise<void>; signal?: AbortSignal } = {},
     ) => serialized(async () => {
       signal?.throwIfAborted();
       const bots = await read();
-      const bot: Assistant = { ...newProfile(profile),
+      const bot: StoredAssistant = { ...newProfile(profile), ...(privateMcp && { privateMcp }),
         memoryEnabled: profile.memoryEnabled ?? true, id: randomUUID(), primary: false, agentId: null, history: [] };
       try {
-        await prepare?.(workspace(bot.id));
+        await prepare?.(workspace(bot.id), bot.id);
         signal?.throwIfAborted();
         bots.push(bot);
         await saveAvatar(bots, bot, avatar, signal);
@@ -179,7 +188,7 @@ export function createStore(root: string, seedOnRead = true, directory = async (
         if (prepare) await rm(dirname(workspace(bot.id)), { recursive: true, force: true });
         throw error;
       }
-      return bot;
+      return publicAssistant(bot);
     }),
     update: (id: string, profile: Partial<Profile> & { memoryEnabled?: boolean }, avatar?: AvatarChange) => serialized(async () => {
       const bots = await read();
