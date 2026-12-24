@@ -2,9 +2,9 @@ import { StarterSettings, type StarterTab } from "./starter-settings";
 import { BotAgentSettings, agentConfigSummary } from "./bot-agent-settings";
 import { Collection } from "./collection";
 import { AssistantSettings } from "./settings";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, View, Pressable, Platform, type PressableStateCallbackType, type TextInput } from "react-native";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, useTranslation, useComposers, useHosts, type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { z } from "zod";
@@ -24,7 +24,7 @@ import {
 import { defaultBotColor, type Bot } from "../shared/bots";
 import { messages } from "./strings";
 import { chatSurface, luminance, readableMuted } from "./colors";
-import { assistantErrorKey, useAssistantData, useAssistantList } from "./data";
+import { assistantErrorKey, readTeamSnapshot, useAssistantData, useAssistantList, useTeamCall, type AssistantResult } from "./data";
 import {
   ActionBar,
   SettingsTabs,
@@ -49,24 +49,31 @@ type Input = z.infer<typeof teamInput>;
 type TeamView = { theme: Theme; bots: Bot[] };
 type Props = TeamView & { hostId: string };
 const roster = (ids: string[], bots: Bot[]) => ids.flatMap((id) => bots.filter((b) => b.id === id));
-export function useTeams(hostId: string) {
-  const invoke = useRpc(teamRpc);
+function useTeamActions(hostId: string) {
+  const call = useTeamCall();
   const cache = useQueryClient();
-  const host = useHosts().find((x) => x.serverId === hostId);
-  const query = useQuery({ queryKey: ["teams", hostId], queryFn: () => invoke({ op: "list" }), refetchInterval: 2500 });
+  const list = (owner: string) => ({
+    queryKey: ["teams", owner],
+    queryFn: async () => {
+      const result = await call(owner, { op: "list" });
+      if (!result.teams || result.error) throw Error(result.error ?? "teamUnavailable");
+      return result;
+    },
+    refetchInterval: 2500,
+  });
   const { t } = useTranslation(messages);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
-  async function run(input: Input) {
+  async function run(input: Input, owner = hostId) {
     if (locked.current && input.op !== "open") return;
     locked.current = true;
     setPending(true);
     setError("");
     try {
-      const r = await invoke(input);
+      const r = await call(owner, input);
       if (r.error) throw Error(r.error);
-      await cache.invalidateQueries({ queryKey: ["teams", hostId] });
+      await cache.invalidateQueries({ queryKey: ["teams", owner] });
       return r;
     } catch (e) {
       setError(label(e));
@@ -80,32 +87,69 @@ export function useTeams(hostId: string) {
     if (code.startsWith("BOT_")) return t(assistantErrorKey(code));
     return t((/^team[A-Z]/.test(code) ? code : "teamUnavailable") as "teamUnavailable");
   }
-  return {
-    teams: query.data?.teams,
-    refetch: query.refetch,
-    sessions: query.data?.sessions,
-    offline: query.isError || !!(host && host.status !== "online"),
-    run,
-    error,
-    pending,
-    setError,
-    label,
-  };
+  return { list, run, error, pending, setError, label };
 }
-type SidebarTeam = Pick<Team, "id" | "name" | "archivedAt" | "agentId" | "memoryEnabled">;
-export function teamTiles(teams: SidebarTeam[], sessions: Progress[], hostId: string, offline: boolean): Bot[] {
+
+export function useTeams(hostId: string) {
+  const actions = useTeamActions(hostId);
+  const host = useHosts().find((x) => x.serverId === hostId);
+  const query = useQuery(actions.list(hostId));
+  return { ...actions, teams: query.data?.teams, sessions: query.data?.sessions,
+    offline: query.isError || !!(host && host.status !== "online") };
+}
+
+export function useSidebarTeams(hostId: string, assistants?: AssistantResult) {
+  const actions = useTeamActions(hostId);
+  const cache = useQueryClient();
+  const hosts = useHosts();
+  const owners = [...new Set([hostId, ...(assistants?.registeredHostIds ?? []),
+    ...(assistants?.bots ?? []).map(bot => bot.hostId ?? hostId)])].sort();
+  const queries = owners.map(id => {
+    const host = hosts.find(x => x.serverId === id);
+    const reachable = id === hostId || !!assistants?.reachableHostIds?.includes(id);
+    return { ...actions.list(id), enabled: reachable && (!host || host.status === "online") };
+  });
+  const groups = useQueries({
+    queries,
+    combine: results => results.map((query, i) => ({
+      hostId: owners[i], data: query.data, offline: !queries[i].enabled || query.isError,
+    })),
+  });
+  const previews = assistants?.teamPreviews;
+  const tiles = useMemo(() => groups.flatMap(({ hostId, data, offline }) => {
+    const teams = data?.teams ?? readTeamSnapshot(hostId) ?? previews?.filter(team => team.hostId === hostId) ?? [];
+    return teamTiles(teams, offline ? [] : data?.sessions ?? [], hostId, offline);
+  }), [groups, previews]);
+  const local = groups.find(group => group.hostId === hostId)?.data;
+  async function getTeam({ hostId, id }: TeamTile) {
+    try {
+      const data = groups.find(group => group.hostId === hostId)?.data ?? await cache.fetchQuery(actions.list(hostId));
+      const team = data?.teams?.find(item => item.id === id);
+      if (!team) throw Error("teamUnavailable");
+      actions.setError("");
+      return team;
+    } catch (error) {
+      actions.setError(actions.label(error));
+    }
+  }
+  return { ...actions, tiles, teams: local?.teams, sessions: local?.sessions, getTeam };
+}
+
+type SidebarTeam = Pick<Team, "id" | "name" | "members" | "archivedAt" | "agentId" | "memoryEnabled">;
+export type TeamTile = Bot & { hostId: string; members: string[] };
+export function teamTiles(teams: SidebarTeam[], sessions: Progress[], hostId: string, offline: boolean): TeamTile[] {
   const grouped = new Map<string, Progress[]>();
   for (const session of sessions) {
     const group = grouped.get(session.team);
     if (group) group.push(session);
     else grouped.set(session.team, [session]);
   }
-  return teams.map(({ id, name, archivedAt, agentId, memoryEnabled }) => {
+  return teams.map(({ id, name, members, archivedAt, agentId, memoryEnabled }) => {
     const group = grouped.get(id) ?? [];
     const unread = group.find(s => s.unread);
     const failed = group.some(s => s.uncertain || s.tasks.some(t => t.state === "failed" || t.state === "uncertain"));
     return {
-      id, name, hostId, archivedAt, agentId: agentId ?? null, primary: false, memoryEnabled: memoryEnabled ?? true,
+      id, name, members, hostId, archivedAt, agentId: agentId ?? null, primary: false, memoryEnabled: memoryEnabled ?? true,
       portrait: "square", color: defaultBotColor, role: "", offline,
       waiting: group.some(s => Object.keys(s.approvals).length > 0 ||
         s.tasks.some(t => ["lost", "decision", "limit"].includes(t.state))),

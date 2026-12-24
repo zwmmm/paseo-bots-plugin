@@ -4,8 +4,8 @@ import { QueryClient, useMutation, useMutationState, useQuery, useQueryClient } 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { TurboModuleRegistry, type TurboModule } from "react-native";
 import { z } from "zod";
-import { profileSchema, type TeamResult } from "../shared/teams";
-import { assistantChanges, assistantRpc, type ChangeTarget } from "../shared/bots";
+import { teamRpc, isTeamSidebarRequest, type TeamResult } from "../shared/teams";
+import { assistantChanges, assistantRpc, teamPreview, type ChangeTarget } from "../shared/bots";
 import { messages } from "./strings";
 import { createSidebarOrder } from "./sidebar-order";
 
@@ -18,24 +18,26 @@ const archivedAt = z.string().min(1).nullable().transform(value => value ?? unde
 const listSnapshot = assistantRpc.output.pick({ registeredHostIds: true }).required().extend({
   bots: assistantRpc.output.shape.bot.unwrap().extend({ archivedAt }).array(),
 });
-const teamSnapshot = profileSchema.pick({ name: true, members: true }).extend({
-  id: z.uuid(), agentId: z.string().optional(), archivedAt,
-}).array();
+const teamSnapshot = teamPreview.extend({ archivedAt }).array();
 const storage = globalThis as typeof globalThis & {
   localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
 };
 type ChangeInput = z.input<typeof assistantRpc.input>;
 type Invoke = (input: ChangeInput) => Promise<z.output<typeof assistantRpc.output>>;
+type HostInvoke = Invoke & {
+  teams?(input: z.input<typeof teamRpc.input>): Promise<TeamResult>;
+  watchList?(changed: () => void): () => void;
+};
 const runtimeKey = Symbol.for("personal-assistants.client.v1");
 const orderRuntimeKey = Symbol.for("personal-assistants.sidebar-order.v1");
 const app = globalThis as typeof globalThis & {
   [orderRuntimeKey]?: ReturnType<typeof createSidebarOrder>; [runtimeKey]?: {
-  sources: Map<string, Invoke>;
+  sources: Map<string, HostInvoke>;
   cache: QueryClient;
 } };
 // Paseo evaluates a separate bundle for each host in the same app. Share the list
 // and the host-bound RPC callbacks when Paseo switches sidebar contributions.
-const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, Invoke>(), cache: createAssistantCache() };
+const { sources, cache: sharedCache } = app[runtimeKey] ??= { sources: new Map<string, HostInvoke>(), cache: createAssistantCache() };
 
 interface NativeOrderStorage extends TurboModule {
   multiGet(keys: string[], callback: (errors?: unknown[], values?: [string, string | null][]) => void): void;
@@ -135,7 +137,16 @@ function readAssistantSnapshot(hostId: string) {
 export function connectAssistantHost(client: PluginClientContext) {
   let hostId: string | undefined;
   let disposed = false;
-  const invoke: Invoke = (input) => client.rpc(assistantRpc, input);
+  const invoke = Object.assign((input: ChangeInput) => client.rpc(assistantRpc, input), {
+    teams: (input: z.input<typeof teamRpc.input>) => client.rpc(teamRpc, input),
+    watchList(changed: () => void) {
+      const stop = client.subscribe(assistantChanges, {}, ({ target }) => {
+        if (target === "list" || target.area === "profile") changed();
+      });
+      void stop.ready.catch(() => {});
+      return stop;
+    },
+  });
   void client.paseo?.hosts.list().then(({ self }) => {
     if (disposed) return;
     hostId = self.serverId;
@@ -148,6 +159,14 @@ export function connectAssistantHost(client: PluginClientContext) {
       disposed = true;
       if (hostId && sources.get(hostId) === invoke) sources.delete(hostId);
     },
+  };
+}
+
+export function useTeamCall() {
+  const invoke = useRpc(teamRpc);
+  return (hostId: string, input: z.input<typeof teamRpc.input>) => {
+    if (!isTeamSidebarRequest(input)) return invoke(input);
+    return sources.get(hostId)?.teams?.(input) ?? invoke({ ...input, hostId });
   };
 }
 
@@ -167,8 +186,13 @@ function refresh(cache: QueryClient, target: ChangeTarget) {
     cache.invalidateQueries({ queryKey: target.hostId ? [...cards, target.hostId] : cards })]);
 }
 
-export function useAssistantChanges() {
+export function useAssistantChanges(hostId: string, reachableHostIds?: string[]) {
   const cache = useQueryClient();
+  useEffect(() => {
+    const peers = reachableHostIds?.filter(id => id !== hostId).map(id =>
+      sources.get(id)?.watchList?.(() => { void refresh(cache, "list"); }));
+    return () => { peers?.forEach(stop => stop?.()); };
+  }, [cache, hostId, reachableHostIds]);
   return useSubscription(assistantChanges, {}, ({ target }) => {
     void refresh(cache, target);
   }).status === "live";
@@ -326,8 +350,9 @@ export async function fetchAssistantList(calls: ReadonlyMap<string, Invoke>, hos
   const registered = new Set(success.flatMap(({ hostId, result }) => result.registeredHostIds ?? [hostId]));
   const hostIds = new Set([...knownHostIds, ...registered]);
   const reachableHostIds: string[] = [];
+  const teamPreviews: NonNullable<AssistantResult["teamPreviews"]> = [];
   const failedHosts: NonNullable<AssistantResult["failedHosts"]> = [];
-  const bots = [...hostIds].flatMap((id) => {
+  const bots = [...hostIds].sort().flatMap((id) => {
     const isReachable = (response: (typeof success)[number]) =>
       response.hostId === id || response.result.reachableHostIds?.includes(id);
     const fresh = success.find(({ hostId }) => hostId === id) ?? success.find(isReachable);
@@ -340,12 +365,15 @@ export async function fetchAssistantList(calls: ReadonlyMap<string, Invoke>, hos
     if (failure || responses.some((response) => response.hostId === id && "error" in response)) {
       failedHosts.push({ id, label: host?.label ?? failure?.label ?? id });
     }
+    const previews = success.map(({ result }) => result.teamPreviews?.filter(team => team.hostId === id))
+      .find(teams => teams?.length);
+    if (previews) teamPreviews.push(...previews);
     const snapshot = previous?.bots?.filter((bot) => bot.hostId === id) ?? [];
     const cached = snapshot.length || previous?.registeredHostIds?.includes(id) ? snapshot
       : success.flatMap(({ result }) => result.bots?.filter((bot) => bot.hostId === id) ?? []);
     return [...new Map(cached.map((bot) => [bot.id, { ...bot, offline: true, running: false, waiting: false }])).values()];
   });
-  return { bots, reachableHostIds, registeredHostIds: [...registered], failedHosts };
+  return { bots, teamPreviews, reachableHostIds, registeredHostIds: [...registered], failedHosts };
 }
 
 export function useAssistantList(data: AssistantData, hostId: string, hosts: readonly PluginHostSummary[]) {

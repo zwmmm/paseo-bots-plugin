@@ -18,6 +18,34 @@ test("Team profile validates the full local roster and whitespace", () => {
   ])
     assert.throws(() => validateTeam({ ...draft, ...change }, members));
 });
+test("a linked host lists and restores a Team on its owner without changing local Teams", async (t) => {
+  const { installTeams } = await import("../server/teams.ts");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "team-hosts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const handlers = new Map();
+  for (const host of ["home", "office"]) {
+    installTeams({ handle(contract, fn) {
+      handlers.set(host, input => fn(contract.input.parse(input), { paseo: {} }));
+    } }, {
+      root: Promise.resolve(join(root, host)), list: async () => members, signal: AbortSignal.abort(),
+      self: async () => host, forward: (id, method, input) => handlers.get(id)(input),
+    });
+  }
+  const home = handlers.get("home"), office = handlers.get("office");
+  const { team } = await office({ op: "save", profile: draft });
+  const { team: archived } = await office({ op: "archive", id: team.id, version: team.version });
+  const target = { hostId: "office", id: team.id };
+  assert.deepEqual((await home({ op: "list", hostId: "office" })).teams, [archived]);
+  assert.equal((await home({ op: "restore", ...target, version: team.version })).error, "teamStale");
+  const restored = await home({ op: "restore", ...target, version: archived.version });
+  assert.equal(restored.team.id, team.id);
+  assert.equal((await office({ op: "list" })).teams[0].archivedAt, undefined);
+  assert.deepEqual((await home({ op: "list" })).teams, []);
+  assert.equal((await home({ op: "list", hostId: "missing" })).error, "teamUnavailable");
+});
 test("dispatch needs two available Bots even when only one receives work", () => {
   const d = discussion("team", "main");
   const work = [{ member: "a", task: "Review" }];

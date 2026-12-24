@@ -1222,9 +1222,9 @@ export default function contribute(server: PluginServerContext) {
   const peerBotList = createPeerBotList(async (hostId) => {
     const result = await withLocalDaemon((origin) => invokeRemoteBotList(origin, hostId, assistantRpc.name));
     if (!result.available) return null;
-    const { bots, error, initialized } = (result.output ?? {}) as { bots?: Bot[]; error?: string; initialized?: boolean };
+    const { bots, error, initialized, teamPreviews } = (result.output ?? {}) as z.infer<typeof assistantRpc.output>;
     if (!bots) throw new Error(error ?? "Missing remote Bot list");
-    return { bots, initialized };
+    return { bots, initialized, teamPreviews };
   });
 
   async function listLocalBots(paseo: Paseo) {
@@ -1327,7 +1327,7 @@ export default function contribute(server: PluginServerContext) {
         try {
           const result = await peerBotList.get(hostId);
           if (result) {
-            await cache.put(hostId, result.bots).catch((error) => console.warn("Could not cache bots", hostId, error));
+            await cache.put(hostId, result.bots, result.teamPreviews).catch((error) => console.warn("Could not cache bots", hostId, error));
             return { ...peer, ...result, reachable: true, failed: false, unavailable: false };
           }
           unavailable = true;
@@ -1338,7 +1338,7 @@ export default function contribute(server: PluginServerContext) {
       }
       const cached = await cache.get(hostId).catch((error) => console.warn("Could not read Bot cache", hostId, error));
       const bots = (cached?.bots ?? []).map((bot) => ({ ...bot, offline: true, running: false, waiting: false }));
-      return { ...peer, bots, reachable: false, failed, unavailable, initialized: undefined };
+      return { ...peer, bots, teamPreviews: cached?.teamPreviews, reachable: false, failed, unavailable, initialized: undefined };
     }));
     const entries = remote.filter((entry) => entry !== null);
     const registeredHostIds = [selfId, ...entries.map(({ hostId }) => hostId)];
@@ -1357,6 +1357,8 @@ export default function contribute(server: PluginServerContext) {
     const local = { hostId: selfId, hostLabel: directory.self.label, bots: await listLocalBots(paseo) };
     return {
       bots: mergeHostBots([local, ...entries], selfId),
+      teamPreviews: entries.flatMap(({ hostId, reachable, teamPreviews }) =>
+        reachable ? [] : (teamPreviews ?? []).map(team => ({ ...team, hostId }))),
       reachableHostIds: [selfId, ...entries.filter(({ reachable }) => reachable).map(({ hostId }) => hostId)],
       registeredHostIds,
       failedHosts: entries.filter(({ failed }) => failed).map(({ hostId, hostLabel }) => ({ id: hostId, label: hostLabel })),
@@ -1465,7 +1467,8 @@ export default function contribute(server: PluginServerContext) {
         if (input.op === "list") {
           const snapshot = input.local ? await store.snapshot() : null;
           const result = input.local
-            ? { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null }
+            ? { bots: snapshot ? await listLocalBots(paseo) : [], initialized: snapshot !== null,
+              ...(snapshot && { teamPreviews: await teams.previews().catch(() => undefined) }) }
             : await aggregatedBots(paseo, input.knownHostIds);
           return { ...result, bots: result.bots.map((bot) => {
             if (bot.delegationNote === undefined || delegationNote.safeParse(bot.delegationNote).success) return bot;
@@ -2177,7 +2180,10 @@ export default function contribute(server: PluginServerContext) {
     },
   });
 
+  const forward = (host: string, method: string, input: unknown) =>
+    withLocalDaemon(origin => invokeRemotePluginRpc(origin, host, method, input));
   const teams = installTeams(server, {
+    self: currentSelfId, forward,
     root: dataPath, signal: lifetime.signal, workspace: ensureBotWorkspace, list: async () => (await ready).list(),
     cancel: id => withLocalDaemon(client => client.cancelAgent(id)),
     async memory(id) {
@@ -2195,7 +2201,7 @@ export default function contribute(server: PluginServerContext) {
   });
   const starters = installStarters(server, {
     root: dataPath, self: currentSelfId, userTurn: assertMcpUserTurn,
-    forward: (host, method, input) => withLocalDaemon(origin => invokeRemotePluginRpc(origin, host, method, input)),
+    forward,
     async workspace(p, workspaceId) {
       const workspace = await p.workspaces.ref(workspaceId).refresh();
       const cwd = workspace?.workspaceDirectory;

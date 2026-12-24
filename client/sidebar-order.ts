@@ -68,6 +68,7 @@ export function createSidebarOrder(storage: OrderStorage) {
     refresh: () => update(() => undefined),
     remember(keys: readonly string[]) {
       return update((current) => {
+        if (!current.length) return;
         const next = [...new Set([...current, ...keys])];
         return next.length > current.length ? next : undefined;
       });

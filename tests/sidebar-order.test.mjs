@@ -1,6 +1,21 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
+test("host discovery does not save a device order until the first drag, including archived slots", async () => {
+  const { createSidebarOrder } = await import("../client/sidebar-order.ts");
+  let saved;
+  const storage = { read: async () => saved ?? null, write: async value => { saved = value; } };
+  const device = createSidebarOrder(storage);
+  await device.remember(["Office"]);
+  await device.remember(["Home", "Archived", "Office", "Team"]);
+  assert.deepEqual(device.get().keys, []);
+  await device.move(["Home", "Archived", "Office", "Team"], "Team", "Home");
+  await device.remember(["Home", "Office", "Team", "New"]);
+  const reopened = createSidebarOrder(storage);
+  await reopened.load();
+  assert.deepEqual(reopened.get().keys, ["Team", "Home", "Archived", "Office", "New"]);
+});
+
 test("preserves a mixed host order across client reload, new cards, and temporary absence", async () => {
   const { botOrderKey, createSidebarOrder, sortSidebarBots } = await import("../client/sidebar-order.ts");
   const local = { hostId: "local", id: "primary", name: "Local" };

@@ -1,6 +1,23 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createPeerBotList } from "../server/aggregate.ts";
+import { createHostCache } from "../server/host-cache.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("the host cache updates archived Teams even when no Bot changes", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "bot-host-cache-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cache = createHostCache(root);
+  const team = { id: "4958df5c-8696-4e3b-ad71-f56ef45d52fc", name: "Studio", members: ["primary", "other"] };
+  await cache.put("office", [], [team]);
+  const archived = { ...team, archivedAt: "2026-12-14T00:00:00.000Z" };
+  await cache.put("office", [], [{ ...archived, instructions: "Private", firstTask: "Private" }]);
+  assert.deepEqual((await createHostCache(root).get("office")).teamPreviews, [archived]);
+  await cache.put("office", [], []);
+  assert.deepEqual((await cache.get("office")).teamPreviews, []);
+});
 
 test("an unavailable plugin shares concurrent probes and is retried after ten minutes", async (t) => {
   let now = 0;
