@@ -42,7 +42,13 @@ export function isOwnAddress(connection: string) {
 
 async function localEndpoint(home: string) {
   const args = ["daemon", "status", "--home", home, "--json"];
-  const options = { timeout: 8_000 };
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if ((process.platform === "win32" ? key.toUpperCase() : key) === "ELECTRON_RUN_AS_NODE") {
+      delete env[key];
+    }
+  }
+  const options = { timeout: 8_000, env };
   const { stdout } = await execCommand("paseo", args, options).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT" || process.platform !== "darwin") throw error;
     return execCommand("/Applications/Paseo.app/Contents/Resources/bin/paseo", args, options);
