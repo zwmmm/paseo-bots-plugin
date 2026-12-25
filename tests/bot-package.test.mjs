@@ -40,8 +40,7 @@ async function setup(t) {
     async function propose(input) {
       const { creation, summary } = await packages.prepare(bot, input);
       const draft = await reviews.propose(...scope, creation);
-      reviewRpc.output.parse({ drafts: [draft] });
-      return { draft, summary };
+      return { draft: reviewRpc.output.parse({ drafts: [draft] }).drafts[0], summary };
     }
     return { root, bot, store, memories, events, starters, packages, mail, propose, reviews };
   }
@@ -101,7 +100,8 @@ test("moves the five default sections between hosts after confirmation without l
   await copyFile(path, otherPath);
   const { draft, summary } = await target.propose({ path: otherPath });
   assert.doesNotMatch(JSON.stringify([draft, result, summary]), /private-|short summaries|local transfer fixture/);
-  assert.deepEqual(draft.skills.map(s => s.id), ["check", "paused"]);
+  assert.deepEqual(draft.packagedSkills, [{ id: "check", enabled: true }, { id: "paused", enabled: false }]);
+  assert.doesNotMatch(JSON.stringify(draft), /Inspect\./);
   assert.equal((await target.store.list()).length, 1);
   await target.reviews.resolve(...scope, draft.id, "confirm");
   const [primary, restored] = await target.store.list();

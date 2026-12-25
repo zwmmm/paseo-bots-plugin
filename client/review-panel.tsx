@@ -403,6 +403,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const creation = draft?.kind === "bot.create" ? draft : undefined;
   const created = creation?.created === true;
   const skills = creation?.skills;
+  const packagedSkills = creation?.packagedSkills;
   const tasks = creation?.tasks;
   useLayoutEffect(() => {
     if (created) body.current?.scrollTo({ y: 0, animated: false });
@@ -489,6 +490,12 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
           onToggle={() => { if (!skillsExpanded) onExpand(); setSkillsExpanded(!skillsExpanded); }}>
           {skills.map((skill) => <CreationSkill key={skill.id} {...{ skill, theme, t }} />)}
         </Disclosure>}
+        {!created && !!packagedSkills?.length && <Field theme={theme} label={t("reviewPrivateSkills")}>
+          {packagedSkills.map(({ id, enabled }) => <View key={id} style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 8 }}>
+            <ModalText theme={theme} strong>{id}</ModalText>
+            <ModalText theme={theme} muted>{t(enabled ? "enabled" : "disabled")}</ModalText>
+          </View>)}
+        </Field>}
         {!!tasks?.length && (created
           ? <Field theme={theme} label={t("scheduledTasks")}>{taskDetails}</Field>
           : <Disclosure theme={theme} icon="CalendarClock" title={t("scheduledTasks")} expanded={tasksExpanded}

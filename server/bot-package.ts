@@ -114,7 +114,7 @@ function privateConfig(data: Package, encrypted: boolean) {
 }
 
 async function inspect<T>(zip: Buffer, encrypted: boolean, signal: AbortSignal,
-  use: (data: Package, skills: { id: string; description: string; body: string }[], config: McpConfig | undefined, copy: Copy) => Promise<T>,
+  use: (data: Package, config: McpConfig | undefined, copy: Copy) => Promise<T>,
 ) {
   try {
     return await readArchive(zip, signal, importBudget(), async (paths, text, copy) => {
@@ -128,14 +128,11 @@ async function inspect<T>(zip: Buffer, encrypted: boolean, signal: AbortSignal,
         const [root, id, ...parts] = path.split("/");
         if (root !== "skills" || !ids.has(id) || parts.some(part => part.toLowerCase() === ".git")) throw new Error();
       }
-      const skills = [];
       for (const { id } of data.skills ?? []) {
-        const item = readLocalSkill(await text("skills/" + id + "/SKILL.md") ?? "", id);
-        if (!item) throw new Error();
-        skills.push({ id, description: item.description.slice(0, 1024) || id, body: item.body.slice(0, 32_000) || id });
+        if (!readLocalSkill(await text("skills/" + id + "/SKILL.md") ?? "", id)) throw new Error();
       }
       const config = privateConfig(data, encrypted);
-      return await use(data, skills, config, copy);
+      return await use(data, config, copy);
     });
   } catch (error) {
     if (error instanceof Error && [...packageErrors, "BOT_IMPORT_SAVE_FAILED", "AVATAR_INVALID"].includes(error.message)) throw error;
@@ -148,7 +145,7 @@ export function createBotPackages(stores: Stores) {
   async function restore(path: string, digest: string, profile: Profile) {
     const signal = new AbortController().signal;
     const { zip, encrypted } = await readPackage(path, signal, digest);
-    return inspect(zip, encrypted, signal, async (data, _, privateMcp, copy) => {
+    return inspect(zip, encrypted, signal, async (data, privateMcp, copy) => {
       await remapMail(data, stores);
       const avatar = data.bot?.avatar;
       let owner: string | undefined;
@@ -203,11 +200,12 @@ export function createBotPackages(stores: Stores) {
     async prepare(bot: Assistant, input: z.infer<typeof importBotInput>, signal = new AbortController().signal) {
       const path = await packagePath(root, store.workspace(bot.id), input.path);
       const { zip, digest, encrypted } = await readPackage(path, signal);
-      return inspect(zip, encrypted, signal, async (data, skills) => {
+      return inspect(zip, encrypted, signal, async (data) => {
         const missingMailboxes = await remapMail(data, stores);
         const name = input.name ?? data.bot?.profile.name ?? basename(path).slice(0, -4).trim().slice(0, 80);
         const creation = { kind: "bot.create" as const, profile: { ...data.bot?.profile, name: name || "Imported Bot" },
-          replace: input.replace, skills, restore: (profile: Profile) => restore(path, digest, profile) };
+          replace: input.replace, packagedSkills: data.skills?.map(({ id, enabled }) => ({ id, enabled })),
+          restore: (profile: Profile) => restore(path, digest, profile) };
         return { creation, summary: { ...summary(data), encrypted, missingMailboxes } };
       });
     },

@@ -1,16 +1,17 @@
 import { validateCronExpression } from "@getpaseo/protocol/schedule/cron-expression";
-import type { NewBotSkill, NewBotTask, NewBotTaskReview, Profile, TaskChange } from "../shared/bots";
+import type { NewBotSkill, NewBotTask, NewBotTaskReview, PackagedSkill, Profile, TaskChange } from "../shared/bots";
 import type { createBotImports } from "./bot-import.ts";
 import { createSkills } from "./skills.ts";
 import type { Assistant, createStore } from "./store.ts";
 
 type SaveTask = Extract<TaskChange, { action: "save" }>;
 type Package = ReturnType<ReturnType<typeof createBotImports>["get"]>;
-type CreationDraft = { skills?: (NewBotSkill & { description: string })[]; tasks?: NewBotTaskReview[] };
+type CreationDraft = { skills?: (NewBotSkill & { description: string })[]; packagedSkills?: PackagedSkill[]; tasks?: NewBotTaskReview[] };
 export type BotCreation = {
   importRef?: string;
   restore?: (profile: Profile) => Promise<Assistant>;
   skills?: NewBotSkill[];
+  packagedSkills?: PackagedSkill[];
   tasks?: NewBotTask[];
   validateTask?(task: SaveTask): Promise<void>;
   createTask?(bot: Assistant, task: SaveTask, index: number): Promise<void>;
@@ -99,7 +100,11 @@ export async function prepareBotCreation(store: ReturnType<typeof createStore>, 
     }
     tasks.push(task);
   }
-  const draft: CreationDraft = { ...(drafts.length && { skills: drafts }), ...(tasks.length && { tasks }) };
+  const draft: CreationDraft = {
+    ...(drafts.length && { skills: drafts }),
+    ...(input.packagedSkills?.length && { packagedSkills: input.packagedSkills }),
+    ...(tasks.length && { tasks }),
+  };
   let created: Assistant | undefined;
 
   return {

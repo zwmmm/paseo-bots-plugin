@@ -226,6 +226,8 @@ export const taskAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("delete"), id }),
 ]);
 const newBotSkill = skillDraft.omit({ replace: true }).partial({ description: true });
+const packagedSkill = skill.pick({ id: true, enabled: true });
+export type PackagedSkill = z.infer<typeof packagedSkill>;
 const newBotTask = z.object({
   sourceIndex: z.number().int().nonnegative().optional(),
   name: name.optional(), prompt: content.optional(),
@@ -345,7 +347,8 @@ export type SkillManagementChange = Extract<z.infer<typeof skillAction>, { actio
 
 const reviewDraft = z.object({ id }).and(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("bot.create"), after: profileResult,
-    skills: z.array(newBotSkill.extend({ description: z.string() })).optional(), tasks: z.array(newBotTaskReview).optional(), created: z.literal(true).optional(),
+    skills: z.array(newBotSkill.extend({ description: z.string() })).optional(),
+    packagedSkills: z.array(packagedSkill).optional(), tasks: z.array(newBotTaskReview).optional(), created: z.literal(true).optional(),
   }),
   z.object({ kind: z.literal("bot.edit"), before: profileResult, after: profileResult }),
   z.object({ kind: z.literal("skill.create"), skill: skillId, owner: name, after: z.string() }),
