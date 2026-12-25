@@ -100,8 +100,8 @@ const stubs = {
       ? props.children({ pressed: false, hovered: false, focused: false }) : props.children });
   } },
 };
-const modules = new Map();
-function loadModule(path) {
+const sharedModules = new Map();
+function loadModule(path, modules = sharedModules) {
   const file = [path, path + ".ts", path + ".tsx"].find((candidate) => ts.sys.fileExists(candidate));
   if (!file) throw new Error("Missing plugin source: " + path);
   if (file.endsWith(".json")) return JSON.parse(readFileSync(file, "utf8"));
@@ -112,7 +112,7 @@ function loadModule(path) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
     fileName: file,
   });
-  const resolveImport = (name) => name.startsWith(".") ? loadModule(resolve(dirname(file), name)) : stubs[name] ?? require(name);
+  const resolveImport = (name) => name.startsWith(".") ? loadModule(resolve(dirname(file), name), modules) : stubs[name] ?? require(name);
   new Function("require", "module", "exports", outputText)(resolveImport, module, module.exports);
   return module.exports;
 }
@@ -135,6 +135,82 @@ test("registers the assistant list in the default sidebar", () => {
     ["addTimelineRenderer", "bot-minutes-recap"],
     ["addTimelineRenderer", "bot-obsidian-review"], ["addTimelineRenderer", "bot-change-review"], ["addAttachmentSource", "bot-delegation"], ["addComposerItem", "bot-delegation"], ["addTimelineRenderer", "bot-delegation-started"], ["addTimelineTransformer", "bot-delegation-receipt"], ["addTimelineTransformer", "mail-connection-card"],
     ["addTimelineTransformer", "private-mcp-authentication"], ["addTimelineRenderer", "private-mcp-authentication"]]);
+});
+
+test("switching Web hosts retains one sidebar, routes actions to the active host and survives owner removal", async (t) => {
+  const hosts = ["office", "home"].map(serverId => ({ serverId, label: serverId, status: "online" }));
+  const location = { pathname: "/" };
+  for (const [name, value] of Object.entries({ location, document: { querySelector: () => null } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+  }
+  t.mock.method(stubs["@getpaseo/plugin/client"], "useHosts", () => hosts);
+  t.mock.method(stubs.react, "useSyncExternalStore", (_, read) => read());
+  const sidebars = new Map();
+  const opened = [];
+  const officeModules = new Map();
+  const homeComposer = { agent: { metadata: { "personal-assistants.bot-id": "primary" } } };
+  function install(id) {
+    const contribute = loadModule(resolve(import.meta.dirname, "../index.client"), id === "office" ? officeModules : new Map()).default;
+    return contribute(new Proxy({
+      paseo: { hosts: { list: async () => ({ self: { serverId: id }, hosts }) } },
+      subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }),
+      composers: () => id === "home" ? [homeComposer] : [],
+      addSidebarHeaderItem({ Component }) { sidebars.set(id, Component); return () => sidebars.delete(id); },
+      openSettings(screen) { opened.push([id, screen]); },
+    }, { get: (target, name) => target[name] ?? (() => () => {}) }));
+  }
+  const { connectAssistantHost } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const { cache: shared } = connectAssistantHost({});
+  shared.setQueryData(["assistants", "list"], { bots: [
+    { ...fixture, hostId: "office" }, { ...fixture, name: "June", hostId: "home" },
+  ] });
+  t.after(() => shared.clear());
+  const removeOffice = install("office");
+  const removeHome = install("home");
+  t.after(() => { if (sidebars.has("office")) removeOffice(); if (sidebars.has("home")) removeHome(); });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...sidebars.keys()], ["office"]);
+  const sidebar = sidebars.get("office");
+  for (const id of ["office", "home", "office"]) {
+    location.pathname = "/h/" + id + "/workspace/demo";
+    const markup = renderToStaticMarkup(createElement(sidebar, {
+      theme, layout: layouts, host: { id: "office", label: "office" }, currentScreen: null,
+    }));
+    assert.match(markup, /Ally.*June/);
+    if (id === "home") assert.match(markup, /aria-label="June" aria-selected="true"/);
+    pressHandlers.get("openPluginSettings")();
+  }
+  assert.deepEqual(opened, [["office", "approvals"], ["home", "approvals"], ["office", "approvals"]]);
+  const { MailSettingsLink } = loadModule(resolve(import.meta.dirname, "../client/mail-settings"), officeModules);
+  pressHandlers.clear();
+  renderToStaticMarkup(createElement(MailSettingsLink, { theme, t: translator, hostId: "home" }));
+  pressHandlers.get("mailOpenSettings")();
+  assert.deepEqual(opened.at(-1), ["home", "approvals"]);
+  removeOffice();
+  assert.deepEqual([...sidebars.keys()], ["home"]);
+  removeHome();
+  assert.equal(sidebars.size, 0);
+});
+
+test("a new Team and its stop action use the focused installation even without a Team ID", async () => {
+  const { SidebarClient } = loadModule(resolve(import.meta.dirname, "../client/sidebar-host"));
+  const { useTeamCall } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const calls = [];
+  const home = { rpc: async (contract, input) => { calls.push([contract.name, input]); return {}; } };
+  let run;
+  function Probe() {
+    run = useTeamCall();
+    return null;
+  }
+  renderToStaticMarkup(createElement(SidebarClient.Provider, { value: home }, createElement(Probe)));
+  const profile = { name: "Garden", members: ["june", "sage"], instructions: "Plan the garden." };
+  await run("home", { op: "save", profile });
+  await run("home", { op: "stop", main: "garden-chat" });
+  assert.deepEqual(calls, [
+    ["teams", { op: "save", profile }], ["teams", { op: "stop", main: "garden-chat" }],
+  ]);
 });
 
 test("registers and disposes native shortcut actions and editable bindings", () => {
@@ -361,6 +437,22 @@ test("a fresh device can see a linked host's offline Teams and archived Bots unt
   client.setQueryData(key, await fetchAssistantList(calls, hostSummaries, offline));
   client.setQueryData(["teams", "peer"], { teams: [] });
   assert.doesNotMatch(renderSidebar({}, client), /Studio|archivedBots/);
+  client.clear();
+});
+
+test("opening a chat reuses a fresh sidebar list and still refreshes after a change", async () => {
+  const { useAssistantList } = loadModule(resolve(import.meta.dirname, "../client/data"));
+  const client = new QueryClient();
+  const queryKey = ["assistants", "list"];
+  client.setQueryData(queryKey, { bots: [fixture] });
+  function Chat() {
+    const list = useAssistantList({ call: async () => ({ bots: [fixture] }) }, "host", hostSummaries);
+    return list.isFetching ? "fetching" : list.data.bots[0].name;
+  }
+  const open = () => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Chat)));
+  assert.equal(open(), "Ally");
+  await client.invalidateQueries({ queryKey });
+  assert.equal(open(), "fetching");
   client.clear();
 });
 
@@ -1145,6 +1237,10 @@ test("a Bot archived on another host leaves the grid without waiting for the pol
     for (const effect of effects) cleanup.push(effect());
     effects = undefined;
     assert.match(renderSidebar({}, client), /Atlas/);
+    const tasks = ["assistants", fixture.id, "tasks", "peer"];
+    client.setQueryData(tasks, []);
+    for (const notify of listeners) notify({ changed: true, target: { id: fixture.id, area: "tasks", hostId: "peer" } });
+    assert.equal(client.getQueryState(tasks).isInvalidated, true);
     bot = { ...bot, archivedAt: "2026-12-14T00:00:00.000Z" };
     for (const notify of listeners) notify({ changed: true, target: "list" });
     await new Promise(resolve => setImmediate(resolve));

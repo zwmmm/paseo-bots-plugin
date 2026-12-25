@@ -1,5 +1,6 @@
+import { useSidebarRpc } from "./sidebar-host";
 import { parseAvatar } from "../shared/avatar";
-import { useRpc, useSubscription, useTranslation, type PluginClientContext, type PluginHostSummary } from "@getpaseo/plugin/client";
+import { useSubscription, useTranslation, type PluginClientContext, type PluginHostSummary } from "@getpaseo/plugin/client";
 import { QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { TurboModuleRegistry, type TurboModule } from "react-native";
@@ -9,6 +10,7 @@ import { assistantChanges, assistantRpc, teamPreview, type ChangeTarget } from "
 import { messages } from "./strings";
 import { createSidebarOrder } from "./sidebar-order";
 
+const listRefreshInterval = 15_000;
 const listKey = ["assistants", "list"];
 const changeKey = ["assistants", "change"];
 const listStorageKey = "personal-assistants:list:v1";
@@ -26,7 +28,7 @@ type ChangeInput = z.input<typeof assistantRpc.input>;
 type Invoke = (input: ChangeInput) => Promise<z.output<typeof assistantRpc.output>>;
 type HostInvoke = Invoke & {
   teams?(input: z.input<typeof teamRpc.input>): Promise<TeamResult>;
-  watchList?(changed: () => void): () => void;
+  watchList?(changed: (target?: ChangeTarget) => void): () => void;
 };
 const runtimeKey = Symbol.for("personal-assistants.client.v1");
 const orderRuntimeKey = Symbol.for("personal-assistants.sidebar-order.v1");
@@ -134,15 +136,13 @@ function readAssistantSnapshot(hostId: string) {
   } catch { /* A missing or invalid snapshot is a cold start. */ }
 }
 
-export function connectAssistantHost(client: PluginClientContext) {
+export function connectAssistantHost(client: PluginClientContext, onConnected?: (hostId: string) => void) {
   let hostId: string | undefined;
   let disposed = false;
   const invoke = Object.assign((input: ChangeInput) => client.rpc(assistantRpc, input), {
     teams: (input: z.input<typeof teamRpc.input>) => client.rpc(teamRpc, input),
-    watchList(changed: () => void) {
-      const stop = client.subscribe(assistantChanges, {}, ({ target }) => {
-        if (target === "list" || target.area === "profile") changed();
-      });
+    watchList(changed: (target?: ChangeTarget) => void) {
+      const stop = client.subscribe(assistantChanges, {}, ({ target }) => changed(target));
       void stop.ready.catch(() => {});
       return stop;
     },
@@ -151,6 +151,7 @@ export function connectAssistantHost(client: PluginClientContext) {
     if (disposed) return;
     hostId = self.serverId;
     sources.set(hostId, invoke);
+    onConnected?.(hostId);
     void refresh(sharedCache, "list");
   }).catch(() => {});
   return {
@@ -163,7 +164,7 @@ export function connectAssistantHost(client: PluginClientContext) {
 }
 
 export function useTeamCall() {
-  const invoke = useRpc(teamRpc);
+  const invoke = useSidebarRpc(teamRpc);
   return (hostId: string, input: z.input<typeof teamRpc.input>) => {
     if (!isTeamSidebarRequest(input)) return invoke(input);
     return sources.get(hostId)?.teams?.(input) ?? invoke({ ...input, hostId });
@@ -190,7 +191,9 @@ export function useAssistantChanges(hostId: string, reachableHostIds?: string[])
   const cache = useQueryClient();
   useEffect(() => {
     const peers = reachableHostIds?.filter(id => id !== hostId).map(id =>
-      sources.get(id)?.watchList?.(() => { void refresh(cache, "list"); }));
+      sources.get(id)?.watchList?.((target = "list") => {
+        void refresh(cache, target === "list" ? target : { ...target, hostId: target.hostId ?? id });
+      }));
     return () => { peers?.forEach(stop => stop?.()); };
   }, [cache, hostId, reachableHostIds]);
   return useSubscription(assistantChanges, {}, ({ target }) => {
@@ -251,7 +254,7 @@ export function assistantErrorKey(code: string) {
 }
 
 export function useAvatarPack(id?: string, hostId?: string, revision?: string) {
-  const invoke = useRpc(assistantRpc);
+  const invoke = useSidebarRpc(assistantRpc);
   return useQuery({
     queryKey: ["bot-avatar", hostId, id, revision],
     enabled: Boolean(id && revision), staleTime: Infinity, gcTime: 30_000, retry: false,
@@ -265,7 +268,7 @@ export function useAvatarPack(id?: string, hostId?: string, revision?: string) {
 }
 
 export function useAssistantData(live = false) {
-  const invoke = useRpc(assistantRpc);
+  const invoke = useSidebarRpc(assistantRpc);
   const { t, locale } = useTranslation(messages);
   const cache = useQueryClient();
   const [error, setError] = useState("");
@@ -383,13 +386,15 @@ export function useAssistantList(data: AssistantData, hostId: string, hosts: rea
   const query = useQuery({
     queryKey: listKey,
     initialData: () => readAssistantSnapshot(hostId),
+    initialDataUpdatedAt: 0,
+    staleTime: listRefreshInterval,
     queryFn: () => {
       const calls = new Map([...sources].filter(([id]) => hosts.some((host) => host.serverId === id && host.status === "online")));
       if (!calls.has(hostId)) calls.set(hostId, data.call);
       return fetchAssistantList(calls, hosts, cache.getQueryData(listKey));
     },
     retry: 3,
-    refetchInterval: 15_000,
+    refetchInterval: listRefreshInterval,
   });
   const list = useMemo(() => {
     if (!query.data?.bots || !pending.some((input) => input?.op === "update")) return query.data;

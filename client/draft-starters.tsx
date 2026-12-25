@@ -1,7 +1,8 @@
+import { useSidebarRpc } from "./sidebar-host";
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { useRpc, type PluginHostProps } from "@getpaseo/plugin/client";
+import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { starterRpc } from "../shared/starters";
 import { subscribeToAgentFocus } from "./bot-shortcuts";
 import { StarterChat } from "./starter-chat";
@@ -29,7 +30,7 @@ function draftSpace(hostId: string) {
 export function DraftStarters({ theme, host, navigate }: Pick<PluginHostProps, "theme" | "host"> & { navigate(id: string): void }) {
   const space = useSyncExternalStore(subscribeToAgentFocus, () => draftSpace(host.id), () => null);
   const workspaceId = space?.closest('[data-testid^="workspace-deck-entry-"]')?.getAttribute("data-testid")?.split(":")[1];
-  const invoke = useRpc(starterRpc);
+  const invoke = useSidebarRpc(starterRpc);
   const { data } = useQuery({ queryKey: ["starter-workspace", host.id, workspaceId], enabled: !!workspaceId,
     queryFn: () => invoke({ op: "workspace", workspaceId: workspaceId! }) });
   if (!space || !workspaceId || !data?.owner) return null;
