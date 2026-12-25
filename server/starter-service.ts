@@ -111,7 +111,7 @@ export function installStarters(server: PluginServerContext, deps: {
     } catch (e) { return { error: error(e) }; }
   });
   return {
-    tool, publish, recover, remove: async (id: string) => (await db).remove("bot:" + id),
+    tool, publish, recover, db, remove: async (id: string) => (await db).remove("bot:" + id),
     intro(p: PaseoApi, agentId: string, botId: string) {
       void queue(agentId)(() => ensureIntro(p.agents.ref(agentId), "bot:" + botId))
         .catch(e => console.warn("Could not attach conversation starters", error(e)));

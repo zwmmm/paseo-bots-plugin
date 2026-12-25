@@ -6,7 +6,7 @@ import type { createMemoryStore } from "./memory.ts";
 
 export const EXTRACTOR_METADATA_KEY = "personal-assistants.memory-extractor";
 
-const EXPLICIT_BOT_TOOL_RE = /^bot_(?:mem_upsert|mem_forget|import|create)$/;
+const EXPLICIT_BOT_TOOL_RE = /^bot_(?:mem_upsert|mem_forget|import|import_file|export|create)$/;
 const PASEO_TOOL_PREFIX_RE = /^(?:paseo[._]|mcp__paseo__)/;
 
 const TRIVIAL_ACK_RE = /^(ok|okay|好的|好|收到|谢谢|感谢|嗯|嗯嗯|行|可以|明白|没问题|thanks|thank you|got it)[。！!.\s]*$/i;

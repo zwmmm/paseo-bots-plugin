@@ -357,6 +357,7 @@ export function createMemoryStore(root: string, legacyStore?: StoreReader) {
   }
 
   return {
+    importEntries: (botId: string, entries: Memory[]) => queueFor(botId)(() => saveEntries(botId, entries)),
     listEntries: (botId: string, options?: {
       category?: MemoryCategory;
       query?: string;

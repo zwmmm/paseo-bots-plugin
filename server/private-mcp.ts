@@ -26,10 +26,12 @@ function validate(input: unknown) {
       throw new Error("MCP_INVALID_URL");
     }
   } else {
-    const absolute = process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(connection.command) && win32.isAbsolute(connection.command)
-      : posix.isAbsolute(connection.command);
+    const windows = /^[A-Za-z]:[\\/]/.test(connection.command) && win32.isAbsolute(connection.command);
+    const unix = posix.isAbsolute(connection.command);
+    const local = process.platform === "win32" ? windows : unix;
+    const absolute = server.enabled ? local : windows || unix;
     if (!absolute || control.test(connection.command)) throw new Error("MCP_INVALID_COMMAND");
-    const executable = (process.platform === "win32" ? win32 : posix).basename(connection.command);
+    const executable = (windows ? win32 : posix).basename(connection.command);
     const python = /^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(executable);
     if (connection.args.some((arg) => {
       const url = URL.parse(arg);

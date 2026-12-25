@@ -45,7 +45,7 @@ export const botImportErrors = [
   "BOT_IMPORT_EXPIRED", "BOT_IMPORT_LIMIT",
 ] as const;
 
-function importBudget() {
+export function importBudget() {
   return { download: MAX_DOWNLOAD, expanded: MAX_EXPANDED, entries: MAX_ENTRIES };
 }
 type ImportBudget = ReturnType<typeof importBudget>;
@@ -117,7 +117,7 @@ function addMember(paths: Map<string, Member>, entry: Entry, limit: number) {
   return { path, directory };
 }
 
-async function readArchive<T>(archive: Buffer, signal: AbortSignal, budget: ImportBudget,
+export async function readArchive<T>(archive: Buffer, signal: AbortSignal, budget: ImportBudget,
   readPackage: (paths: Map<string, Member>, text: (path: string) => Promise<string | undefined>,
     copy: (prefix: string, target: string) => Promise<void>) => Promise<T>,
 ) {

@@ -226,6 +226,43 @@ test("only the Bot's bound or pending Agent receives its prompt and tools", asyn
   assert.ok(opened.tools.some(({ name }) => name === "bot_mem_ls"));
   assert.ok(!opened.tools.some(({ name }) => name === "bot_memory"));
 
+  await t.test("Bot package tools require the owning user chat in foreground and background", async () => {
+    for (const [provider, background] of [["claude", false], ["future-provider", true]]) {
+      const req = request(opened.agentId, metadata, { provider, background });
+      const ref = paseo.agents.ref(req.agentId);
+      const agent = { ...(await ref.refresh()).agent, provider, background };
+      const host = { ...paseo, agents: { ...paseo.agents, ref: () => ({ ...ref, refresh: async () => ({ agent }) }) } };
+      await open({ request: req }, { paseo: host });
+      const context = { agent, paseo: host, signal: new AbortController().signal };
+      const tool = (name) => req.tools.find((tool) => tool.name === name);
+      const save = tool("bot_export");
+      const load = tool("bot_import_file");
+      assert.ok(save && load && tool("bot_import"));
+      assert.equal(save.input.safeParse({ include: [] }).success, false);
+      assert.equal(save.input.safeParse({ include: ["memory", "other"] }).success, false);
+      assert.equal(save.input.safeParse({ botId: "primary" }).success, false);
+      assert.equal(load.input.safeParse({ path: "a.bot", confirm: true }).success, false);
+      const path = join(home, provider + ".bot");
+      for (const override of [{ cwd: home }, { metadata: { [DELEGATION_TASK_KEY]: "fake" } }, { parentAgentId: "outside" }]) {
+        assert.ok((await save.execute({ path }, { ...context, agent: { ...agent, ...override } })).isError);
+      }
+      const before = mcpTurnItem;
+      mcpTurnItem = { type: "daemon_notification", text: "Heartbeat" };
+      assert.ok((await save.execute({ path }, context)).isError);
+      mcpTurnItem = before;
+      const saved = await save.execute({ path }, context);
+      assert.equal(saved.structuredContent?.path, path, saved.text);
+      const loaded = await load.execute({ path, name: "Travel" }, context);
+      assert.equal(loaded.structuredContent?.status, "pending_user_confirmation", loaded.text);
+      const scope = { botId: "primary", agentId: agent.id };
+      const review = handlers.get("assistant-reviews");
+      const { drafts } = await review({ ...scope, op: "list" }, { paseo: host });
+      assert.equal(drafts[0].after.name, "Travel");
+      assert.equal((await review({ ...scope, op: "discard", id: drafts[0].id }, { paseo: host })).error, undefined);
+      assert.equal((await rpc({ op: "list", local: true }, { paseo })).bots.length, 1);
+    }
+  });
+
   await t.test("a bound background Bot can propose a meeting and open its confirmation card", async () => {
     const req = request(opened.agentId, metadata, { background: true });
     const ref = paseo.agents.ref(req.agentId);
