@@ -14,6 +14,9 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
   const credential = "test-local-credential";
   await writeFile(join(home, "local-credential"), credential);
   const shim = join(home, process.platform === "win32" ? "paseo.cmd" : "paseo");
+  const runAsNodeKey = process.platform === "win32" ? "electron_run_as_node" : "ELECTRON_RUN_AS_NODE";
+  delete process.env.ELECTRON_RUN_AS_NODE;
+  process.env[runAsNodeKey] = "1";
   process.env.PATH = home + delimiter + process.env.PATH;
   // Node's test runner isolates this file in its own process.
   for (const key of Object.keys(process.env)) {
@@ -72,7 +75,6 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
       // Exercise CLI discovery without reading the user's daemon status or credentials.
       const listen = path ? "unix://" + path : reportedHost + ":" + server.address().port;
       const status = JSON.stringify(ownerIpc ? { ownerEndpoint: path, listen: "127.0.0.1:1" } : { listen });
-      process.env.ELECTRON_RUN_AS_NODE = "1";
       await writeFile(shim, process.platform === "win32"
         ? "@if defined ELECTRON_RUN_AS_NODE exit /b 1\r\n@echo " + status + "\r\n"
         : "#!/bin/sh\n[ -z \"$ELECTRON_RUN_AS_NODE\" ] || exit 1\nprintf '%s\\n' '" + status + "'\n", { mode: 0o700 });
@@ -83,7 +85,7 @@ test("local daemon credentials reach the daemon directly with a proxy set and no
       } finally {
         assert.equal(proxyConnections, before);
       }
-      assert.equal(process.env.ELECTRON_RUN_AS_NODE, "1");
+      assert.equal(process.env[runAsNodeKey], "1");
       assert.equal(hellos.length, 1);
       assert.equal(hellos[0].type, "hello");
       assert.deepEqual(hellos[0].auth, ownerIpc ? undefined : { kind: "localCredential", token: credential });
