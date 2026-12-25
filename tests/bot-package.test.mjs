@@ -47,6 +47,39 @@ async function setup(t) {
   return { dir, source: await host("from"), target: await host("to"), path: join(dir, "Ally.bot") };
 }
 
+const sourceProfile = { profileId: "source-only" };
+const manual = { ...agent, thinkingOptionId: "high", options: { careful: true } };
+
+for (const agentConfig of [sourceProfile, manual]) {
+  const kind = "profileId" in agentConfig ? "Profile" : "manual settings";
+  test(`export leaves the source ${kind} on its host`, async (t) => {
+    const { source, path } = await setup(t);
+    const bot = await source.store.update("primary", { agentConfig });
+    await source.packages.export(bot, { path, include: ["bot"] });
+    const data = JSON.parse(Buffer.from(unzipSync(await readFile(path))["manifest.json"]));
+    assert.equal("agentConfig" in data.bot.profile, false);
+    assert.deepEqual(bot.agentConfig, agentConfig);
+    assert.deepEqual((await source.store.get(bot.id)).agentConfig, agentConfig);
+  });
+
+  test(`imports legacy ${kind} with host defaults or a local override`, async (t) => {
+    const { source, target, path } = await setup(t);
+    await source.packages.export(source.bot, { path, include: ["bot"] });
+    const data = JSON.parse(Buffer.from(unzipSync(await readFile(path))["manifest.json"]));
+    data.bot.profile.agentConfig = agentConfig;
+    await writeFile(path, zipSync({ "manifest.json": Buffer.from(JSON.stringify(data)) }));
+    const { draft } = await target.propose({ path, name: "Default" });
+    assert.equal(draft.after.agentConfig, undefined);
+    await target.reviews.resolve(...scope, draft.id, "confirm");
+    const { draft: next } = await target.propose({ path, name: "Custom" });
+    const local = "profileId" in agentConfig ? { profileId: "destination" } : { provider: "local", model: "elm" };
+    await target.reviews.resolve(...scope, next.id, "confirm", [], { ...next.after, agentConfig: local });
+    const [, defaults, custom] = await createStore(target.root).list();
+    assert.equal(defaults.agentConfig, undefined);
+    assert.deepEqual(custom.agentConfig, local);
+  });
+}
+
 test("moves the five default sections between hosts after confirmation without launching anything", async (t) => {
   const { source, target, dir, path } = await setup(t);
   const profile = { name: "Oak", role: "Check releases", delegationNote: "Review builds.", color: "#8367ca", portrait: "bun",
@@ -110,7 +143,7 @@ test("moves the five default sections between hosts after confirmation without l
   assert.notEqual(restored.id, bot.id);
   assert.equal(restored.agentId, null);
   assert.deepEqual(restored.history, []);
-  for (const [key, value] of Object.entries({ ...profile, defaultMailboxId: target.mail.id })) assert.deepEqual(restored[key], value);
+  for (const [key, value] of Object.entries({ ...profile, agentConfig: undefined, defaultMailboxId: target.mail.id })) assert.deepEqual(restored[key], value);
   assert.equal((await target.starters.get("bot:" + restored.id)).items[0].content, "Review the latest build.");
   const cwd = target.store.workspace(restored.id);
   assert.deepEqual(await createSkills(cwd).list(), await writer.list());

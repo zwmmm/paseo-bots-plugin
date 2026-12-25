@@ -28,13 +28,15 @@ export const packageErrors = [
   "BOT_PACKAGE_PASSWORD_REQUIRED", "BOT_PACKAGE_DECRYPT_FAILED",
 ];
 
-const settings = profile.required({ role: true, portrait: true, color: true, memoryEnabled: true });
+const settings = profile.omit({ agentConfig: true }).required({ role: true, portrait: true, color: true, memoryEnabled: true });
 const server = mcpSettingsChange.options[0].omit({ action: true }).extend({ server: mcpServer });
 const mailbox = mailConnection.pick({ id: true, address: true, provider: true });
 const manifest = z.strictObject({
   format: z.literal("paseo-bot"), version: z.literal(1),
   bot: z.strictObject({
-    profile: settings.strict(), avatar: avatarFile.extend({ tint: avatarTint.optional() }).optional(),
+    profile: settings.strict().extend({ agentConfig: z.unknown().optional() })
+      .transform(({ agentConfig, ...portable }) => portable),
+    avatar: avatarFile.extend({ tint: avatarTint.optional() }).optional(),
     starters: z.array(starterFields.strict()).max(3).refine(items => !problem(items)),
   }).optional(),
   skills: z.array(skill.pick({ id: true, enabled: true, source: true, revision: true, url: true }).strict()).max(200).optional(),
