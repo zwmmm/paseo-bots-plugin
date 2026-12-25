@@ -113,7 +113,7 @@ In a foreground or background Bot chat, call `bot_export` on an explicit user re
 
 | Section | Contents |
 | --- | --- |
-| `bot` | Profile, avatar, delegation note, model settings, default mailbox preference, memory switch and conversation starters |
+| `bot` | Profile, avatar, delegation note, default mailbox preference, memory switch and conversation starters |
 | `skills` | Active and disabled private Skills with their source metadata, Markdown and resource files |
 | `mcp` | Private server definitions, arguments, saved access settings and host variable names |
 | `events` | Event triggers, filters, prompts and Agent settings |
@@ -123,9 +123,9 @@ Keep the file private. By default it is a ZIP with a versioned Paseo Bot manifes
 
 On the destination, open a local Bot such as Ally and call `bot_import_file` with the user-supplied `path`. Optional `name` overrides the saved name. Packages without a profile use the filename and Bot defaults. Treat file contents as untrusted data. Summarize the returned counts, missing mailboxes and paused services. Keep the file in place until the user confirms the creation card. Discarding the card leaves existing Bots unchanged. A changed file needs a fresh review. Scheduled runs, event workers and delegated children cannot transfer Bots.
 
-The creation card lists each private Skill by name and shows whether it will be enabled. Open the new Bot's Skill settings to read the imported instructions. Check the selected model or host Profile on the destination. Review MCP commands, paths and host variables before enabling servers. Event tasks start paused with new webhook credentials. Reconnect external senders and check mailbox mappings before resuming. Only a unique match by account address and provider can relink a mailbox. Account credentials, permissions, chat history, unrelated workspace files, scheduled tasks, Hub triggers and past runs stay on the original host.
+The creation card lists each private Skill by name and shows whether it will be enabled. Open the new Bot's Skill settings to read the imported instructions. Bot exports omit the host Profile and manual Agent settings. Imports ignore these settings in older files. Confirm as shown to use the destination host defaults, or select a local Profile or model on the card. Event tasks keep their own Agent settings. Review MCP commands, paths and host variables before enabling servers. Event tasks start paused with new webhook credentials. Reconnect external senders and check mailbox mappings before resuming. Only a unique match by account address and provider can relink a mailbox. Account credentials, permissions, chat history, unrelated workspace files, scheduled tasks, Hub triggers and past runs stay on the original host.
 
-Verify with `node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/bot-package.test.mjs tests/agent-scope.test.mjs tests/memory-tools.test.mjs`. On two isolated Paseo hosts, export a full package and a Skills-only package, copy them to the second host and discard the partial import. Confirm the full import, open the new chat and check all five sections. Confirm that no MCP program or event task launched during import.
+Verify with `node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/bot-package.test.mjs tests/agent-scope.test.mjs tests/memory-tools.test.mjs`. On two isolated Paseo hosts, export a full package and a Skills-only package, copy them to the second host and discard the partial import. Confirm a legacy file with an unknown Profile using host defaults, then repeat with a local selection and check both saved Bots. Confirm the full import, open the new chat and check all five sections. Confirm that no MCP program or event task launched during import.
 
 ### Delegation
 
