@@ -17,12 +17,12 @@ import type { ZodType } from "zod";
 import { useEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type PluginClientContext, type PluginTimelineRendererContribution, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { identifySidebarHost, registerSidebar, SidebarClient, useSidebarHost } from "./client/sidebar-host";
 import { AssistantSidebar } from "./client/sidebar";
 import { connectAssistantHost } from "./client/data";
 import { messages } from "./client/strings";
 import { UiMetrics } from "./client/ui";
 import { installReviews } from "./client/reviews";
-import { resumeMailEventEditor } from "./client/event-tasks";
 import { BotPluginSettings } from "./client/approval-settings";
 import { REVIEW_KIND, reviewRow, scheduledResult, SCHEDULE_RESULT_KIND } from "./shared/bots";
 import { ScheduledResult } from "./client/schedule-result";
@@ -43,43 +43,49 @@ function OpenChat({ navigation, params }: PluginScreenProps) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  const { cache, disconnect } = connectAssistantHost(client);
+  let mailRequest: { resume?: () => void } | undefined;
+  let removeSettingsNavigation: (() => void) | undefined;
+  const openPluginSettings = typeof client.openSettings === "function" ? () => client.openSettings("approvals") : undefined;
+  const { cache, disconnect } = connectAssistantHost(client, hostId => {
+    identifySidebarHost(installation, hostId);
+    if (openPluginSettings) {
+      removeSettingsNavigation = setMailSettingsNavigation(hostId, resume => {
+        mailRequest = { resume };
+        openPluginSettings();
+      });
+    }
+  });
   const reviews = installReviews(client, cache);
   const removeShortcuts = registerBotShortcuts(client);
-  const openPluginSettings = typeof client.openSettings === "function" ? () => client.openSettings("approvals") : undefined;
   function Sidebar(props: PluginSidebarItemProps) {
+    const { active, host } = useSidebarHost(installation, props.host);
     const compact = props.layout.compact || props.layout.platform !== "web";
-    const reviewScopes = reviews.useScopes() ?? undefined;
+    const reviewScopes = active.useScopes() ?? undefined;
     return <QueryClientProvider client={cache}>
-      <UiMetrics compact={compact}>{props.layout.platform === "web" &&
-        <DraftStarters theme={props.theme} host={props.host} navigate={navigate(props.host.id)} />}{compact && <CompactDelegationComposer />}<AssistantSidebar key={props.host.id} {...props}
-        composerClient={client} reviewScopes={reviewScopes} shortcutsEnabled={Boolean(removeShortcuts)}
-        onOpenPluginSettings={openPluginSettings} /></UiMetrics>
+      <SidebarClient.Provider value={active === installation ? undefined : active.client}>
+        <UiMetrics compact={compact}>
+          {props.layout.platform === "web" && <DraftStarters key={host.id} theme={props.theme} host={host}
+            navigate={agentId => active.client.openScreen({ screenId: "open-chat", params: { agentId, serverId: host.id } })} />}
+          {compact && <CompactDelegationComposer />}
+          <AssistantSidebar {...props} host={host} subscriptionHostId={props.host.id} composerClient={active.client}
+            reviewScopes={reviewScopes} shortcutsEnabled={Boolean(removeShortcuts)} onOpenPluginSettings={active.openSettings} />
+        </UiMetrics>
+      </SidebarClient.Provider>
     </QueryClientProvider>;
   }
 
-  const removeSidebar = client.addSidebarHeaderItem({ id: "assistants", title: messages.message("assistants"), Component: Sidebar });
-  let mailRequested = false;
-  let disposed = false;
-  let removeSettingsNavigation: (() => void) | undefined;
-  if (openPluginSettings) {
-    void client.paseo.hosts.list().then(({ self }) => {
-      if (disposed) return;
-      removeSettingsNavigation = setMailSettingsNavigation(self.serverId, () => {
-        mailRequested = true;
-        openPluginSettings();
-      });
-    }).catch(() => undefined);
-  }
+  const installation = { client, useScopes: reviews.useScopes, openSettings: openPluginSettings,
+    register: () => client.addSidebarHeaderItem({ id: "assistants", title: messages.message("assistants"), Component: Sidebar }) };
+  const removeSidebar = registerSidebar(installation);
   function Settings(props: import("@getpaseo/plugin/client").PluginSurfaceProps) {
-    const initial = mailRequested;
+    const initial = mailRequest;
     useEffect(() => {
-      mailRequested = false;
-      return () => { if (initial) resumeMailEventEditor(props.host.id); };
+      mailRequest = undefined;
+      return initial?.resume;
     }, [props.host.id]);
     return <QueryClientProvider client={cache}>
       <UiMetrics compact={props.layout.compact || props.layout.platform !== "web"}>
-        <BotPluginSettings {...props} mailInitially={initial} />
+        <BotPluginSettings {...props} mailInitially={!!initial} />
       </UiMetrics>
     </QueryClientProvider>;
   }
@@ -137,5 +143,5 @@ export default function contribute(client: PluginClientContext) {
   const removeMailTimeline = client.addTimelineTransformer?.(mailConnectionTimeline);
   const removeMcpTimeline = client.addTimelineTransformer?.(privateMcpTimeline);
   const removeMcpAuth = cachedCard(privateMcpAuthKind, privateMcpAuth, PrivateMcpAuthNotice);
-  return () => { disposed = true; removeStarters(); removeTeamRow(); removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeObsidianReview(); removeMeeting(); removeMeetingRecap(); removeConnect(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
+  return () => { removeStarters(); removeTeamRow(); removeSettingsNavigation?.(); removeShortcuts?.(); removeMcpTimeline?.(); removeMcpAuth(); removeMailTimeline?.(); removeDelegationTimeline?.(); removeDelegationStarted(); removeDelegation?.(); removeDelegationSource?.(); reviews.dispose(); removeReview(); removeObsidianReview(); removeMeeting(); removeMeetingRecap(); removeConnect(); removeMail(); removeSidebar(); removeSettings(); removeNavigation(); removeResult(); disconnect(); };
 }

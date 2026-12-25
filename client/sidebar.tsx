@@ -1,7 +1,8 @@
+import { useSidebarComposer } from "./sidebar-host";
 import { TeamAvatar, TeamEditor, TeamMenu, TeamStop, useSidebarTeams, type TeamTile } from "./teams";
 import { TEAM, type Team } from "../shared/teams";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
-import { useAgent, useAgents, useComposers, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { useAgent, useAgents, useHosts, type AgentRef, type PluginComposer, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, Platform, Pressable, Text, View, useWindowDimensions, type GestureResponderEvent, type ViewStyle } from "react-native";
 import { BOT_HOST_METADATA_KEY, BOT_METADATA_KEY, sidebarBotId, type Bot, type ReviewScope } from "../shared/bots";
@@ -277,7 +278,7 @@ function NavigationTile({ theme, label, active, icon, onPress, settingsLabel, on
 function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call }: {
   botId: string; agentId: string; resultId: string; hostId?: string; focused: PluginComposer; call: AssistantData["call"];
 }) {
-  const [composer] = useComposers({ agentId });
+  const composer = useSidebarComposer({ agentId });
   const viewed = composer === focused;
   useEffect(() => {
     if (viewed) void call({ op: "viewed", id: botId, agentId, resultId, hostId }).catch(() => {});
@@ -285,9 +286,10 @@ function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call 
   return null;
 }
 
-export function AssistantSidebar({ theme, composerClient, host, layout, openScreen, reviewScopes, shortcutsEnabled, onOpenPluginSettings }: PluginSidebarItemProps & {
+export function AssistantSidebar({ theme, composerClient, host, subscriptionHostId, layout, openScreen, reviewScopes, shortcutsEnabled, onOpenPluginSettings }: PluginSidebarItemProps & {
   reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds"> & Partial<Pick<ReviewScope, "botId">>>;
   shortcutsEnabled?: boolean;
+  subscriptionHostId?: string;
   composerClient?: import("@getpaseo/plugin/client").PluginClientContext;
   onOpenPluginSettings?: () => void;
 }) {
@@ -295,7 +297,7 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
   const hosts = useHosts();
   const { t } = data;
   const { fontFamily, fontSize, target, inset } = useUiMetrics();
-  const [focusedComposer] = useComposers({ focused: true });
+  const focusedComposer = useSidebarComposer({ focused: true });
   const focusedAgentKey = useSyncExternalStore(subscribeToAgentFocus, () => readFocusedAgentKey(composerClient, host.id), () => undefined);
   const activeBotId = focusedComposer?.agent.metadata[TEAM] ?? focusedComposer?.agent.metadata[BOT_METADATA_KEY] ?? focusedComposer?.agent.metadata[DELEGATION_BOT_KEY];
   const activeHostId = focusedComposer?.agent.metadata[BOT_HOST_METADATA_KEY] ?? host.id;
@@ -318,7 +320,7 @@ export function AssistantSidebar({ theme, composerClient, host, layout, openScre
     return () => { mounted = false; subscription.remove(); };
   }, []);
   const botList = useAssistantList(data, host.id, hosts);
-  const live = useAssistantChanges(host.id, botList.data?.reachableHostIds);
+  const live = useAssistantChanges(subscriptionHostId ?? host.id, botList.data?.reachableHostIds);
   const hostStatuses = JSON.stringify(hosts.map(({ serverId, status }) => [serverId, status]));
   const lastHostStatuses = useRef(hostStatuses);
   const { refetch } = botList;

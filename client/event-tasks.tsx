@@ -147,7 +147,7 @@ type SuspendedEvent = {
 };
 const suspendedEvents = new Map<string, SuspendedEvent>();
 const resumeListeners = new Set<(draft: SuspendedEvent) => boolean>();
-export function resumeMailEventEditor(hostId: string) {
+function resumeMailEventEditor(hostId: string) {
   const draft = suspendedEvents.get(hostId);
   if (draft) for (const listener of resumeListeners) if (listener(draft)) break;
 }
@@ -211,6 +211,7 @@ export function EventTaskEditor(props: Props & {
   function suspend() {
     suspendedEvents.set(hostId ?? "", { id, hostId, task, mailbox, prompt, filters, keepForward, choice });
     props.onSuspend?.();
+    return () => resumeMailEventEditor(hostId ?? "");
   }
 
   async function apply(change: EventTaskMutation) {

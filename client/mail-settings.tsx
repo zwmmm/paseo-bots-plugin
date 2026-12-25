@@ -32,8 +32,11 @@ function operatorText(t: TextFor, field: MailRule["field"], op: MailRule["operat
   return t(field === "recipients" && op in recipientLabels ? recipientLabels[op as keyof typeof recipientLabels] : operatorLabel[op]);
 }
 
-const settingsByHost = new Map<string, () => void>();
-export function setMailSettingsNavigation(hostId: string, open: () => void) {
+type OpenMailSettings = (resume?: () => void) => void;
+const navigationKey = Symbol.for("personal-assistants.mail-settings.v1");
+const app = globalThis as typeof globalThis & { [navigationKey]?: Map<string, OpenMailSettings> };
+const settingsByHost = app[navigationKey] ??= new Map<string, OpenMailSettings>();
+export function setMailSettingsNavigation(hostId: string, open: OpenMailSettings) {
   settingsByHost.set(hostId, open);
   return () => { if (settingsByHost.get(hostId) === open) settingsByHost.delete(hostId); };
 }
@@ -282,10 +285,10 @@ export function NewMailboxForm({ theme, data, id, hostId, mail, initialAddress, 
   return inDialog ? form : <FormCard theme={theme} icon={send ? "Send" : "Mail"} title={t(send ? "mailSendAuth" : "mailConnect")}>{form}</FormCard>;
 }
 
-export function MailSettingsLink({ theme, t, hostId, beforeOpen }: { theme: Theme; t: TextFor; hostId?: string; beforeOpen?(): void }) {
+export function MailSettingsLink({ theme, t, hostId, beforeOpen }: { theme: Theme; t: TextFor; hostId?: string; beforeOpen?(): () => void }) {
   const open = hostId ? settingsByHost.get(hostId) : settingsByHost.values().next().value;
   return open
-    ? <TextAction theme={theme} label={t("mailOpenSettings")} onPress={() => { beforeOpen?.(); open(); }} />
+    ? <TextAction theme={theme} label={t("mailOpenSettings")} onPress={() => open(beforeOpen?.())} />
     : <Muted theme={theme}>{t("mailOpenSettings")}</Muted>;
 }
 export function mailboxLabel({ alias, address }: Pick<MailConnection, "alias" | "address">) {
@@ -294,7 +297,7 @@ export function mailboxLabel({ alias, address }: Pick<MailConnection, "alias" | 
 
 export function MailboxFields({ data, theme, mail, value, folder, onChange, initialAddress, requestedFolder, locked, hostId, beforeOpen }: Props & {
   mail: MailSettingsData; value: string; folder: string; onChange(connection: string, folder: string): void;
-  initialAddress?: string; requestedFolder?: string; locked?: boolean; beforeOpen?(): void;
+  initialAddress?: string; requestedFolder?: string; locked?: boolean; beforeOpen?(): () => void;
 }) {
   const { t } = data;
   const available = mail.connections.filter(({ folders, status }) => folders.length && status !== "reauthorize");

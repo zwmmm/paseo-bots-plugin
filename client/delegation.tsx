@@ -1,4 +1,5 @@
-import { useComposer, useComposers, useTranslation, type PluginComposer, type PluginComposerItemProps, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useSidebarComposer } from "./sidebar-host";
+import { useComposer, useTranslation, type PluginComposer, type PluginComposerItemProps, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef } from "react";
 import type { z } from "zod";
@@ -14,7 +15,7 @@ export function DelegationComposerItem({ layout }: PluginComposerItemProps) {
 }
 
 export function CompactDelegationComposer() {
-  const [composer] = useComposers({ focused: true });
+  const composer = useSidebarComposer({ focused: true });
   return composer ? <SyncDelegationAttachment composer={composer} /> : null;
 }
 

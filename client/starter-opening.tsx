@@ -1,7 +1,8 @@
+import { useSidebarRpc } from "./sidebar-host";
 import { useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View, useWindowDimensions, type PressableStateCallbackType } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { useAgent, useRpc, useTranslation } from "@getpaseo/plugin/client";
+import { useAgent, useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { retryStarter, starterRpc, starterTitle, type Command } from "../shared/starters";
 import { starterComposer } from "./starter-composer";
@@ -27,7 +28,7 @@ function Opening({ theme, agentId, workspaceId, hostId, owner, name, avatar, ope
   const { t } = useTranslation(messages);
   const { target, fontSize, monoFontFamily } = useUiMetrics();
   const { height } = useWindowDimensions();
-  const invoke = useRpc(starterRpc);
+  const invoke = useSidebarRpc(starterRpc);
   const [hover, setHover] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);

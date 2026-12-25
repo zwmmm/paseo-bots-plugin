@@ -1,7 +1,8 @@
+import { useSidebarRpc } from "./sidebar-host";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View, type PressableStateCallbackType } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRpc, useTranslation } from "@getpaseo/plugin/client";
+import { useTranslation } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { problem, starterRpc, starterTitle, type Command, type StarterConfig } from "../shared/starters";
 import { messages } from "./strings";
@@ -45,7 +46,7 @@ export function StarterSettings({ theme, owner, hostId, close, initial }: {
   theme: Theme; owner: string; hostId: string; close(): void; initial?: StarterTab;
 }) {
   const { t } = useTranslation(messages);
-  const invoke = useRpc(starterRpc);
+  const invoke = useSidebarRpc(starterRpc);
   const cache = useQueryClient();
   const { target } = useUiMetrics();
   const query = useQuery({ queryKey: ["starters", hostId, owner, "get"], retry: false, queryFn: async () => {
