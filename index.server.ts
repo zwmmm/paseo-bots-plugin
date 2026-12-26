@@ -2469,9 +2469,13 @@ export default function contribute(server: PluginServerContext) {
       const result = await operations.run(scopeId, agentId, draft.draftId, "exempt");
       return { ...draft, status: result.status };
     });
+  // Advertise object roots to providers while keeping the union parsers for execution.
   const markMail = mailTool("mail_mark_read",
     "Mark specified messages or a previewed batch as read. Pass folder Inbox to mark all unread messages in the inbox as read. If a request to clear the inbox in any language could mean moving messages to Trash, clarify the desired action first. The host applies its review policy and returns the actual operation status. Ask the user to choose if choices are returned. References must be in one folder. If status is no_unread, reply that this folder has no unread mail in the user’s language. " + mailboxFailureGuidance,
-    mailboxMarkRead, async (scopeId, input, agentId, paseo) => {
+    mailboxMarkRead.meta({
+      anyOf: undefined,
+      ...z.toJSONSchema(z.strictObject(Object.assign({}, ...mailboxMarkRead.options.map((option) => option.shape))).partial()),
+    }), async (scopeId, input, agentId, paseo) => {
       const operations = await mailOperations;
       const draft = await operations.prepareMark(scopeId, agentId, input);
       if (!("draftId" in draft) || !draft.draftId) return draft;
@@ -2482,7 +2486,13 @@ export default function contribute(server: PluginServerContext) {
   const manageMailbox = defineAgentTool({
     name: "mailbox_manage",
     description: "Use Paseo Mailbox to add, set up or connect a new email account. Pass action connect and the email address if known, even if credentials have not been provided. A secure connection card appears in this conversation when the turn ends. It offers sending setup after a successful connection. Ask the user to enter credentials only in the form. Use action list for connected accounts. Renaming, reconnecting and removing accounts prepare a card for the user to review. " + mailboxFailureGuidance,
-    input: mailboxManage,
+    input: mailboxManage.meta({
+      oneOf: undefined,
+      ...z.toJSONSchema(z.strictObject({
+        ...Object.assign({}, ...mailboxManage.options.map((option) => option.shape)),
+        action: z.enum(mailboxManage.options.map(({ shape }) => shape.action.value)),
+      })),
+    }),
     async execute(input, { agent, paseo }) {
       try {
         if (input.action === "connect") {

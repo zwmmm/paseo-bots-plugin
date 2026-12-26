@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
 import { createMailConnections } from "../server/mail-connections.ts";
 import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { createStore } from "../server/store.ts";
@@ -139,10 +140,28 @@ test("chat, schedule and event sends require review unless the host configured t
       { agent: { ...session, id: session.agentId }, paseo });
     assert.equal(JSON.parse(list.text).connections.length, 2);
   }
+  const schemas = workspaceChat.tools.filter(({ name }) => mailboxTools.includes(name))
+    .map(({ name, input }) => [name, z.toJSONSchema(input)]);
+  assert.deepEqual(schemas.flatMap(([name, schema]) =>
+    ["oneOf", "anyOf", "allOf"].filter((key) => key in schema).map((key) => [name, key])), []);
+  for (const [name, schema] of schemas) assert.equal(schema.type, "object", name);
+  const { mailbox_manage: management, mail_mark_read: marking } = Object.fromEntries(schemas);
+  assert.deepEqual(management.required, ["action"]);
+  assert.deepEqual(management.properties.action.enum, ["list", "connect", "rename", "reconnect", "remove", "grant"]);
+  assert.deepEqual(Object.keys(management.properties).sort(), ["action", "address", "alias", "connectionId", "grant"]);
+  assert.deepEqual(Object.keys(marking.properties).sort(), ["connectionId", "folder", "references"]);
+  assert.ok(!marking.required?.length);
+  const mark = workspaceChat.tools.find(({ name }) => name === "mail_mark_read").input;
+  assert.ok(mark.safeParse({ references: ["ref"] }).success);
+  assert.ok(mark.safeParse({ folder: "Inbox" }).success);
+  assert.ok(!mark.safeParse({ references: ["ref"], folder: "Inbox" }).success);
+  assert.ok(!mark.safeParse({ references: [] }).success);
   const workspaceMail = (name, input) => workspaceChat.tools.find((item) => item.name === name)
     .execute(input, { agent: { ...workspaceChat, id: workspaceChat.agentId }, paseo });
   const manage = workspaceChat.tools.find(({ name }) => name === "mailbox_manage");
   assert.ok(manage);
+  assert.ok(!manage.input.safeParse({ action: "connect", address: "invalid" }).success);
+  assert.ok(!manage.input.safeParse({ action: "remove", connectionId: "invalid" }).success);
   const manageFrom = (request, agent = workspaceChat) => manage.execute(request, { agent: { ...agent, id: agent.agentId }, paseo });
   const address = "new@example.invalid";
   const result = await manageFrom({ action: "connect", address });
