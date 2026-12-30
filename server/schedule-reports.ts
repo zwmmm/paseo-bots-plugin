@@ -13,6 +13,7 @@ export type ScheduleReport = {
   at: string;
   data: z.infer<typeof scheduledResult>;
   eventTargetUnavailable?: true;
+  undelivered?: true;
 };
 
 export function createScheduleReportStore(root: string) {

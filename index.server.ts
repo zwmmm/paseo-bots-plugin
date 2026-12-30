@@ -689,19 +689,71 @@ export default function contribute(server: PluginServerContext) {
 
   type OpenedChat = { handle: ReturnType<Paseo["agents"]["ref"]>; navigationOnly?: boolean };
 
+  function reusableBotChat(store: Awaited<typeof ready>, bot: Assistant, cwd: string,
+    purpose: "sidebar" | "main", strictChat: boolean, agent: ListedAgent) {
+    if (agent.id === bot.agentId || agent.cwd !== cwd || !foregroundDelegationSource(agent)) return false;
+    if (purpose === "sidebar" && hasDelegationMarkers(agent)) {
+      return (agent.metadata?.[DELEGATION_BOT_KEY] ?? agent.metadata?.[BOT_METADATA_KEY]) === bot.id;
+    }
+    if (agent.status === "error") return false;
+    if (strictChat && (hasDelegationMarkers(agent) || !isVerifiedSecondaryChat(bot, agent))) return false;
+    return isBotMember(store, bot, agent);
+  }
+
+  async function bindMainChat(store: Awaited<typeof ready>, bot: Assistant, agentId: string,
+    verified: boolean, workspaceId?: string) {
+    const bind = async () => { await store.bind(bot.id, agentId, verified, workspaceId); };
+    if (bot.agentId && bot.agentId !== agentId) {
+      const from = bot.agentId;
+      await withLocalDaemon((client) => moveTasks(client, from, agentId, bind));
+    } else {
+      await bind();
+    }
+  }
+
+  // The host rejects requests for deleted chats instead of returning an empty snapshot.
+  function isMissingAgent(error: unknown, agentId: string) {
+    if (!(error instanceof Error)) return false;
+    const unknown = "Unknown agent '" + agentId + "'";
+    return error.message === "Agent not found: " + agentId || error.message === unknown ||
+      error.message.startsWith(unknown + " requestType=agent.timeline.append.request");
+  }
+
+  async function adoptCreatedMainChat(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant, agent: { id: string }) {
+    if ([...openingBots.values()].includes(agent.id)) return;
+    if ((await store.readChatCreation(bot.id))?.agentId === agent.id) return;
+    await serialized(async () => {
+      const current = await store.get(bot.id).catch(() => undefined);
+      if (!current || current.archivedAt || current.agentId === agent.id) return;
+      if ([...openingBots.values()].includes(agent.id)) return;
+      if ((await store.readChatCreation(bot.id))?.agentId === agent.id) return;
+      if (current.agentId) {
+        const { agentId } = current;
+        const alive = (await paseo.agents.ref(agentId).refresh().catch((error) => {
+          if (isMissingAgent(error, agentId)) return null;
+          throw error;
+        }))?.agent;
+        if (alive && !alive.archivedAt) return;
+      }
+      const candidate = (await paseo.agents.ref(agent.id).refresh())?.agent;
+      if (!candidate || candidate.id !== agent.id || candidate.archivedAt || !candidate.workspaceId) return;
+      if (hasDelegationMarkers(candidate) || candidate.metadata?.[TEAM]) return;
+      const cwd = store.workspace(bot.id);
+      const strictChat = (await store.readMcp(bot.id)).revision !== 0;
+      if (!reusableBotChat(store, current, cwd, "main", strictChat, candidate)) return;
+      const workspace = await paseo.workspaces.ref(candidate.workspaceId).refresh();
+      if (!isBotWorkspace(workspace, cwd, join(await dataPath, "bots"))) return;
+      await bindMainChat(store, current, candidate.id, false);
+      notify();
+      await deliverPendingReports(paseo, bot.id, paseo.agents.ref(candidate.id));
+    });
+  }
+
   async function reuseBotChat(paseo: Paseo, bot: Assistant, cwd: string, purpose: "sidebar" | "main" = "main"): Promise<OpenedChat | undefined> {
     const store = await ready;
     const strictChat = (await store.readMcp(bot.id)).revision !== 0;
     const projectRoot = join(await dataPath, "bots");
-    const eligible = (agent: ListedAgent) => {
-      if (agent.id === bot.agentId || agent.cwd !== cwd || !foregroundDelegationSource(agent)) return false;
-      if (purpose === "sidebar" && hasDelegationMarkers(agent)) {
-        return (agent.metadata?.[DELEGATION_BOT_KEY] ?? agent.metadata?.[BOT_METADATA_KEY]) === bot.id;
-      }
-      if (agent.status === "error") return false;
-      if (strictChat && (hasDelegationMarkers(agent) || !isVerifiedSecondaryChat(bot, agent))) return false;
-      return isBotMember(store, bot, agent);
-    };
+    const eligible = (agent: ListedAgent) => reusableBotChat(store, bot, cwd, purpose, strictChat, agent);
     const candidates = (await listWorkspaceAgents(paseo, cwd))
       .filter(eligible)
       // Match the host's default order for auto-opened workspace tabs.
@@ -734,14 +786,9 @@ export default function contribute(server: PluginServerContext) {
       } else if (active.metadata?.[BOT_METADATA_KEY] !== bot.id) {
         await handle.setMetadata({ [BOT_METADATA_KEY]: bot.id }).catch(() => undefined);
       }
-      const bind = async () => { await store.bind(bot.id, active.id, false); };
-      if (bot.agentId) {
-        const from = bot.agentId;
-        await withLocalDaemon((client) => moveTasks(client, from, active.id, bind));
-      } else {
-        await bind();
-      }
+      await bindMainChat(store, bot, active.id, false);
       notify();
+      await deliverPendingReports(paseo, bot.id, handle);
       return { handle };
     }
     return fallback;
@@ -836,15 +883,11 @@ export default function contribute(server: PluginServerContext) {
         created = { handle, workspaceId: workspace.id };
       }
       const { handle, workspaceId } = created;
-      const bind = async () => { await store.bind(bot.id, handle.id, true, workspaceId); };
-      if (bot.agentId && bot.agentId !== handle.id) {
-        const from = bot.agentId;
-        await withLocalDaemon((client) => moveTasks(client, from, handle.id, bind));
-        await clearReviewDrafts([from]);
-      } else {
-        await bind();
-      }
+      const from = bot.agentId;
+      await bindMainChat(store, bot, handle.id, true, workspaceId);
+      if (from && from !== handle.id) await clearReviewDrafts([from]);
       await store.clearChatCreation(bot.id).catch((error) => console.warn("Could not clear Bot chat creation:", error));
+      await deliverPendingReports(paseo, bot.id, handle);
       if (existing && legacy?.workspaceId) {
         if (!legacy.archivedAt) await existing.archive();
         await archiveEmptyLegacyWorkspace(paseo, legacy.workspaceId, cwd);
@@ -2940,8 +2983,11 @@ export default function contribute(server: PluginServerContext) {
         !hasDelegationMarkers(agent) && agent.cwd?.startsWith(join(await dataPath, "bots"))) {
       const store = await ready;
       const bot = await resolveBotForAgent(store, await store.list(), agent);
-      if (bot && !bot.archivedAt) starters.intro(paseo, agent.id, bot.id);
-      else if (agent.cwd.startsWith(join(await dataPath, "bots", "teams"))) teams.created(paseo, agent.id);
+      if (bot && !bot.archivedAt) {
+        starters.intro(paseo, agent.id, bot.id);
+        await adoptCreatedMainChat(paseo, store, bot, agent).catch((error) =>
+          console.warn("Could not adopt new Bot main chat:", error));
+      } else if (agent.cwd.startsWith(join(await dataPath, "bots", "teams"))) teams.created(paseo, agent.id);
     }
     const mcpSession = mcpSessions.get(agent.id);
     if (mcpSession) {
@@ -2961,6 +3007,72 @@ export default function contribute(server: PluginServerContext) {
     }
   });
 
+  async function updateStoredReport(botId: string, reportId: string, change: (report: ScheduleReport) => ScheduleReport) {
+    const reports = await reportStore;
+    const saved = await reports.read(botId);
+    const index = saved.findIndex(({ id }) => id === reportId);
+    if (index < 0) return;
+    saved[index] = change(saved[index]);
+    await reports.write(botId, saved);
+  }
+
+  async function reportTargetUnavailable(agent: ReturnType<Paseo["agents"]["ref"]>) {
+    const snapshot = (await agent.refresh().catch(() => null))?.agent;
+    return !snapshot || Boolean(snapshot.archivedAt);
+  }
+
+  function deliveredReport(report: ScheduleReport, agentId?: string): ScheduleReport {
+    const { undelivered: _undelivered, ...delivered } = report;
+    return { ...delivered, ...(agentId && { agentId }) };
+  }
+
+  async function flushUndeliveredReports(paseo: Paseo, store: Awaited<typeof ready>, bot: Assistant,
+    agent: ReturnType<Paseo["agents"]["ref"]>, quiet = new Set<string>()) {
+    const reports = await reportStore;
+    const pending = (await reports.read(bot.id))
+      .filter((report) => report.undelivered && report.id.startsWith("schedule:"))
+      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    for (const original of pending) {
+      let report = original;
+      if (report.agentId && report.agentId !== agent.id) {
+        // A deleted or unreadable chat cannot show the card, so it must not block delivery.
+        const [missing] = await missingTimelineItems(paseo.agents.ref(report.agentId).timeline, SCHEDULE_RESULT_KIND, [report])
+          .catch(() => [report]);
+        if (!missing) {
+          await updateStoredReport(bot.id, report.id, (saved) => deliveredReport(saved));
+          continue;
+        }
+      }
+      if (report.agentId !== agent.id) {
+        report = { ...report, agentId: agent.id };
+        await updateStoredReport(bot.id, report.id, (saved) => ({ ...saved, agentId: agent.id }));
+      }
+      try {
+        const [missing] = await missingTimelineItems(agent.timeline, SCHEDULE_RESULT_KIND, [report]);
+        if (missing) await appendScheduleReport(agent, report);
+      } catch (error) {
+        if (!await reportTargetUnavailable(agent)) throw error;
+        await store.recordResult(bot.id, agent.id, report.data.state === "failed",
+          report.data.state === "permission" ? true : undefined);
+        notify();
+        break;
+      }
+      await updateStoredReport(bot.id, report.id, (saved) => deliveredReport(saved, agent.id));
+      if (!quiet.has(report.id) && await store.recordResult(bot.id, agent.id, report.data.state === "failed",
+        report.data.state === "permission" ? true : undefined)) notify();
+    }
+  }
+
+  function deliverPendingReports(paseo: Paseo, botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
+    return serializeReports(async () => {
+      if (lifetime.signal.aborted) return;
+      const store = await ready;
+      const bot = await store.get(botId).catch(() => undefined);
+      if (!bot || bot.agentId !== agent.id) return;
+      await flushUndeliveredReports(paseo, store, bot, agent);
+    }).catch((error) => console.warn("Could not deliver pending Bot results", botId, error));
+  }
+
   function restoreReports(paseo: Paseo, botId: string, agent: ReturnType<Paseo["agents"]["ref"]>) {
     return serializeReports(async () => {
       if (lifetime.signal.aborted) return;
@@ -2968,6 +3080,8 @@ export default function contribute(server: PluginServerContext) {
       const saved = await store.read(botId);
       const bot = await (await ready).get(botId);
       let unreadLaunchFailure = false;
+      // Results recovered into a live chat do not mark the Bot unread.
+      const quiet = new Set<string>();
       if (bot.agentId === agent.id && bot.scheduleIds?.length) {
         const owner = await taskOwner(bot);
         const runs = await withLocalDaemon((client) => finishedScheduleRuns(client, owner)).catch((error) => {
@@ -2982,7 +3096,7 @@ export default function contribute(server: PluginServerContext) {
           const at = run.endedAt ?? run.startedAt;
           if (run.status === "failed") {
             // A terminal run may never have reached any plugin turn hooks.
-            recovered.push({ id, agentId: agent.id, at, data: { name: run.name, state: "failed", text: await redactMcpDiagnostic(bot.id, run.error ?? ""),
+            recovered.push({ id, agentId: agent.id, at, undelivered: true, data: { name: run.name, state: "failed", text: await redactMcpDiagnostic(bot.id, run.error ?? ""),
               botId, scheduleId: run.scheduleId, startedAt: run.startedAt, ...(run.agentId && { runAgentId: run.agentId }) } });
             if (!run.agentId && at > pluginStartedAt) unreadLaunchFailure = true;
             continue;
@@ -2995,17 +3109,19 @@ export default function contribute(server: PluginServerContext) {
             return null;
           });
           if (text === null) continue;
-          recovered.push({ id, agentId: agent.id, at, data: { name: run.name, state: "completed",
+          recovered.push({ id, agentId: agent.id, at, undelivered: true, data: { name: run.name, state: "completed",
             text,
             botId, scheduleId: run.scheduleId, startedAt: run.startedAt, runAgentId: run.agentId } });
         }
         if (recovered.length) {
           saved.push(...recovered);
+          for (const { id } of recovered) quiet.add(id);
           await store.write(botId, saved);
         }
       }
-      await restoreScheduleTimeline(agent, saved.filter(({ agentId, eventTargetUnavailable }) =>
-        agentId === agent.id && !eventTargetUnavailable));
+      if (bot.agentId === agent.id) await flushUndeliveredReports(paseo, await ready, bot, agent, quiet);
+      await restoreScheduleTimeline(agent, saved.filter(({ agentId, eventTargetUnavailable, undelivered }) =>
+        agentId === agent.id && !eventTargetUnavailable && !undelivered));
       if (unreadLaunchFailure && await (await ready).recordResult(bot.id, agent.id, true)) notify();
     }).catch((error) => console.warn("Could not restore scheduled reports", agent.id, error));
   }
@@ -3021,8 +3137,10 @@ export default function contribute(server: PluginServerContext) {
       const reports = await reportStore;
       const saved = await reports.read(bot.id);
       const id = "schedule:" + run.runId;
-      if (saved.some((item) => item.id === id)) {
-        await restoreScheduleTimeline(agent, saved.filter((item) => item.id === id && item.agentId === agentId));
+      const existing = saved.find((item) => item.id === id);
+      if (existing) {
+        if (existing.undelivered) await flushUndeliveredReports(paseo, store, bot, agent);
+        else await restoreScheduleTimeline(agent, saved.filter((item) => item.id === id && item.agentId === agentId));
         return;
       }
       const { scheduleId } = run;
@@ -3036,13 +3154,25 @@ export default function contribute(server: PluginServerContext) {
       }
       const mailStatuses = scheduleId && runAgentId
         ? (await (await mailSend).result(bot.id, runAgentId)).map(({ status }) => status) : [];
-      const report: ScheduleReport = { id, agentId, at: new Date().toISOString(),
+      const report: ScheduleReport = { id, agentId, at: new Date().toISOString(), undelivered: true,
         data: { name, state, ...(mailStatuses.length && { mailSendStatuses: mailStatuses }),
           text: state === "completed" ? mailStatuses.length ? "" : text : await redactMcpDiagnostic(bot.id, text), ...(state === "permission" && { permissionStopped: true }),
           ...(runAgentId && { runAgentId }), ...(startedAt && { startedAt }),
           ...(scheduleId && { botId: bot.id, scheduleId }) } };
       await reports.write(bot.id, [...saved, report]);
-      await appendScheduleReport(agent, report);
+      try {
+        await appendScheduleReport(agent, report);
+      } catch (error) {
+        if (!await reportTargetUnavailable(agent)) throw error;
+        await store.recordResult(bot.id, agentId, state === "failed", state === "permission" ? true : undefined);
+        notify();
+        const current = await store.get(bot.id).catch(() => undefined);
+        if (current?.agentId && current.agentId !== agentId) {
+          await flushUndeliveredReports(paseo, store, current, paseo.agents.ref(current.agentId));
+        }
+        return;
+      }
+      await updateStoredReport(bot.id, id, (saved) => deliveredReport(saved, agentId));
       if (await store.recordResult(bot.id, agentId, state === "failed", state === "permission" ? true : undefined)) notify();
     });
   }
@@ -3107,10 +3237,7 @@ export default function contribute(server: PluginServerContext) {
             }
           }
         } catch (error) {
-          const unknownAgent = "Unknown agent '" + agentId + "'";
-          if (!(error instanceof Error) || (error.message !== "Agent not found: " + agentId &&
-              error.message !== unknownAgent &&
-              !error.message.startsWith(unknownAgent + " requestType=agent.timeline.append.request"))) throw error;
+          if (!isMissingAgent(error, agentId)) throw error;
         }
         if (delivered) {
           if (await store.recordResult(bot.id, agentId, report.data.state === "failed",
