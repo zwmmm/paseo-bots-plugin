@@ -9,7 +9,7 @@ import { delimiter, extname, join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
-import { EVENT_RUN_KEY } from "../server/event-tasks.ts";
+import { createEventTasks, EVENT_RUN_KEY } from "../server/event-tasks.ts";
 import { EXTRACTOR_METADATA_KEY } from "../server/memory-extractor.ts";
 import { createScheduleReportStore } from "../server/schedule-reports.ts";
 import { createStore } from "../server/store.ts";
@@ -51,7 +51,7 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
 
   const runtime = {
     agents: new Map(), workspaces: new Map(), timelines: new Map(), appendError: new Map(),
-    deleted: new Set(), schedules: [], runs: new Map(),
+    deleted: new Set(), pageSize: new Map(), unreadablePage: new Map(), refetches: new Map(), schedules: [], runs: new Map(),
     seq: 1, clock: Date.UTC(2026, 0, 1), hooks: undefined,
   };
 
@@ -100,12 +100,18 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
     },
     async refetch(options = {}) {
       if (runtime.deleted.has(id)) throw new Error("Agent not found: " + id);
+      // Card lookups read whole pages. Limited reads belong to other features, such as conversation starters.
+      if (!options.limit) runtime.refetches.set(id, (runtime.refetches.get(id) ?? 0) + 1);
       const entries = timelines(id);
       if (options.projection === "projected") {
         const ordered = [...entries].sort((a, b) => a.seqEnd - b.seqEnd);
         return { entries: options.limit ? ordered.slice(-options.limit) : ordered, hasOlder: false };
       }
-      return { entries: entries.map(({ item }) => ({ item })), hasOlder: false };
+      const size = runtime.pageSize.get(id) ?? Infinity;
+      const end = options.cursor?.end ?? entries.length;
+      if (Math.floor((entries.length - end) / size) === runtime.unreadablePage.get(id)) throw new Error("Page unavailable");
+      const start = Math.max(0, end - size);
+      return { entries: entries.slice(start, end).map(({ item }) => ({ item })), hasOlder: start > 0, startCursor: { end: start } };
     },
   });
   const agentHandle = (id) => ({
@@ -383,6 +389,106 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
     assert.deepEqual((await reports.read(bot.id)).map(({ undelivered, agentId }) => [undelivered, agentId]),
       [[undefined, "pending-new"], [undefined, "pending-new"]]);
   });
+
+  await t.test("many pending cards scan each timeline once", async () => {
+    const { bot } = await plugin.rpc({ op: "create", profile: { name: "Batched lookup" } });
+    const workspace = addWorkspace(bot.id);
+    const tags = { [BOT_METADATA_KEY]: bot.id };
+    const archivedAt = new Date(runtime.clock).toISOString();
+    const chats = ["batch-older", "batch-old", "batch-new"];
+    addAgent("batch-older", workspace, { archivedAt, metadata: tags });
+    addAgent("batch-old", workspace, { archivedAt, metadata: tags });
+    const next = addAgent("batch-new", workspace, { metadata: tags });
+    await store.bind(bot.id, "batch-old", false);
+    for (const id of chats) {
+      runtime.pageSize.set(id, 10);
+      for (let i = 0; i < 50; i++) timelines(id).push({ item: { type: "assistant_message", text: "Message " + i } });
+    }
+    const pending = Array.from({ length: 30 }, (_, i) => ({ id: "schedule:batch-" + i, agentId: chats[i % 2],
+      at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), undelivered: true,
+      data: { name: null, state: "completed", text: "Report " + i, botId: bot.id } }));
+    await reports.write(bot.id, pending);
+    runtime.refetches.clear();
+    await plugin.hooks.get("agent.create.after")({ agent: next }, { paseo });
+    assert.deepEqual(cardEntries("batch-new").map(({ id }) => id), pending.map(({ id }) => id));
+    assert.ok((await reports.read(bot.id)).every(({ undelivered, agentId }) => !undelivered && agentId === "batch-new"));
+    assert.deepEqual(chats.map((id) => runtime.refetches.get(id)), [5, 5, 5]);
+  });
+
+  await t.test("a previous chat that becomes unreadable partway keeps the cards already found there", async () => {
+    const { bot } = await plugin.rpc({ op: "create", profile: { name: "Partly readable" } });
+    const workspace = addWorkspace(bot.id);
+    const tags = { [BOT_METADATA_KEY]: bot.id };
+    addAgent("partial-old", workspace, { archivedAt: new Date(runtime.clock).toISOString(), metadata: tags });
+    await store.bind(bot.id, "partial-old", false);
+    const [shown, missing] = ["shown", "missing"].map((name, i) => ({ id: "schedule:partial-" + name, agentId: "partial-old",
+      at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), undelivered: true,
+      data: { name: null, state: "completed", text: name, botId: bot.id } }));
+    timelines("partial-old").push({ item: { type: "assistant_message", text: "Older page" } },
+      { item: { type: "plugin", kind: SCHEDULE_RESULT_KIND, version: 1, id: shown.id, data: shown.data } });
+    runtime.pageSize.set("partial-old", 1);
+    runtime.unreadablePage.set("partial-old", 1);
+    await reports.write(bot.id, [shown, missing]);
+    const next = addAgent("partial-new", workspace, { metadata: tags });
+    await plugin.hooks.get("agent.create.after")({ agent: next }, { paseo });
+    assert.deepEqual(cardEntries("partial-new").map(({ id }) => id), [missing.id]);
+    assert.deepEqual((await reports.read(bot.id)).map(({ undelivered, agentId }) => [undelivered, agentId]),
+      [[undefined, "partial-old"], [undefined, "partial-new"]]);
+  });
+
+  for (const kind of ["event", "dispatch"]) {
+    await t.test("a waiting " + kind + " card marks the Bot unread once and again when the next main chat gets it", async () => {
+      const { bot } = await plugin.rpc({ op: "create", profile: { name: "Waiting " + kind } });
+      const [old, main] = [kind + "-old", kind + "-new"];
+      const workspace = addWorkspace(bot.id);
+      const tags = { [BOT_METADATA_KEY]: bot.id };
+      addAgent(old, workspace, { archivedAt: new Date(runtime.clock).toISOString(), metadata: tags });
+      await store.bind(bot.id, old, false);
+      const tasks = createEventTasks(data);
+      const agent = { provider: "codex", model: "model" };
+      if (kind === "dispatch") {
+        await tasks.dispatch(bot.id, "Review the release", agent, { title: "Review" });
+      } else {
+        await tasks.change(bot.id, { action: "create_event_task",
+          task: { trigger: { source: "paseo", event: "turn_finished" }, agent, prompt: "Write a report" } });
+        await tasks.local(bot.id, old, "turn");
+      }
+      const run = (await tasks.pending()).find(({ botId }) => botId === bot.id);
+      await tasks.claim(run.id, old);
+      await tasks.finish(run.id, "failed", { failure: "Provider unavailable" });
+      const report = () => plugin.handlers.get("assistant-event-report")({ id: run.id }, { paseo });
+      const unread = async () => (await botList()).find(({ id }) => id === bot.id).unread;
+      let notified = 0;
+      const subscription = new AbortController();
+      plugin.handlers.get("assistant-changes")({}, { signal: subscription.signal, push: async () => { notified++; } });
+
+      assert.deepEqual(await report(), { delivered: false });
+      const waiting = await unread();
+      assert.equal(waiting?.agentId, old);
+      assert.equal(waiting.failed, true);
+      assert.equal(notified, 1);
+      assert.deepEqual(await report(), { delivered: false });
+      assert.deepEqual(await unread(), waiting, "a retry must not replace the badge");
+      assert.equal(notified, 1, "a retry must not notify clients again");
+      subscription.abort();
+
+      await plugin.rpc({ op: "viewed", id: bot.id, agentId: old, resultId: waiting.id });
+      assert.deepEqual(await report(), { delivered: false });
+      await plugin.dispose();
+      plugin = startPlugin();
+      assert.deepEqual(await report(), { delivered: false });
+      assert.equal(await unread(), undefined, "a viewed badge must stay cleared across retries and a restart");
+      assert.deepEqual(cardEntries(old), []);
+
+      const next = addAgent(main, workspace, { metadata: tags });
+      await plugin.hooks.get("agent.create.after")({ agent: next }, { paseo });
+      assert.deepEqual(await report(), { delivered: true });
+      assert.deepEqual(await report(), { delivered: true });
+      assert.deepEqual(cardEntries(main).map(({ id }) => id), ["event:" + run.id]);
+      assert.deepEqual(await unread(), { id: "event:" + run.id, failed: true, agentId: main });
+      await tasks.reported(run.id);
+    });
+  }
 
   await t.test("a card already present in the previous chat is not copied into the new main chat", async () => {
     const { bot } = await plugin.rpc({ op: "create", profile: { name: "Already appended" } });

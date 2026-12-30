@@ -3032,24 +3032,32 @@ export default function contribute(server: PluginServerContext) {
     const pending = (await reports.read(bot.id))
       .filter((report) => report.undelivered && report.id.startsWith("schedule:"))
       .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    const shownBefore = new Set<string>();
+    for (const chatId of new Set(pending.map(({ agentId }) => agentId))) {
+      if (!chatId || chatId === agent.id) continue;
+      // A deleted or unreadable chat must not block delivery. Collect matches as they are read,
+      // so a scan that fails partway still keeps the cards it already found.
+      await missingTimelineItems(paseo.agents.ref(chatId).timeline, SCHEDULE_RESULT_KIND,
+        pending.filter(({ agentId }) => agentId === chatId), ({ id }) => {
+          shownBefore.add(id);
+          return true;
+        }).catch(() => undefined);
+    }
+    let missingHere: Set<string> | undefined;
     for (const original of pending) {
       let report = original;
-      if (report.agentId && report.agentId !== agent.id) {
-        // A deleted or unreadable chat cannot show the card, so it must not block delivery.
-        const [missing] = await missingTimelineItems(paseo.agents.ref(report.agentId).timeline, SCHEDULE_RESULT_KIND, [report])
-          .catch(() => [report]);
-        if (!missing) {
-          await updateStoredReport(bot.id, report.id, (saved) => deliveredReport(saved));
-          continue;
-        }
+      if (shownBefore.has(report.id)) {
+        await updateStoredReport(bot.id, report.id, (saved) => deliveredReport(saved));
+        continue;
       }
       if (report.agentId !== agent.id) {
         report = { ...report, agentId: agent.id };
         await updateStoredReport(bot.id, report.id, (saved) => ({ ...saved, agentId: agent.id }));
       }
       try {
-        const [missing] = await missingTimelineItems(agent.timeline, SCHEDULE_RESULT_KIND, [report]);
-        if (missing) await appendScheduleReport(agent, report);
+        missingHere ??= new Set((await missingTimelineItems(agent.timeline, SCHEDULE_RESULT_KIND,
+          pending.filter(({ id }) => !shownBefore.has(id)))).map(({ id }) => id));
+        if (missingHere.has(report.id)) await appendScheduleReport(agent, report);
       } catch (error) {
         if (!await reportTargetUnavailable(agent)) throw error;
         await store.recordResult(bot.id, agent.id, report.data.state === "failed",
@@ -3244,6 +3252,10 @@ export default function contribute(server: PluginServerContext) {
             report.data.state === "permission" ? true : undefined, report)) notify();
           return true;
         }
+        // The saved mark below skips this chat on later retries, so the badge is set once per main chat.
+        // Omit the event argument: delivery to the next main chat must still record this event.
+        if (agentId === bot.agentId && await store.recordResult(bot.id, agentId, report.data.state === "failed",
+          report.data.state === "permission" ? true : undefined)) notify();
         report = { ...report, agentId, eventTargetUnavailable: true };
         await save(report);
       }
