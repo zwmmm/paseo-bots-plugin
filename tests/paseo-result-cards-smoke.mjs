@@ -15,6 +15,7 @@ const scenario = ["live", "deleted"].find((name) => process.argv.includes("--" +
 // Leave the isolated daemon running for manual review, even after a failure.
 const keep = process.env.KEEP_RESULT_CARDS_DEMO === "1";
 const home = await mkdtemp(join(tmpdir(), "paseo-result-cards-" + scenario + "."));
+const stopCommand = "paseo daemon stop --home " + JSON.stringify(home);
 const cli = (...args) => execFileSync("paseo", [...args, "--home", home], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 const freePort = () => new Promise((resolve, reject) => {
   const server = createServer();
@@ -46,6 +47,8 @@ let exitCode = 0;
 try {
   cli("daemon", "config", "set", "pluginsEnabled", "true");
   const port = await freePort();
+  // Print this before starting the detached daemon, so an interrupted run can still be cleaned up.
+  if (keep) console.log("The isolated daemon will keep running. Stop it with: " + stopCommand);
   const log = await open(join(home, "daemon.log"), "a");
   child = spawn("paseo", ["daemon", "run", "--home", home], {
     env: { ...process.env, PASEO_LISTEN: "127.0.0.1:" + port, PASEO_RELAY_ENABLED: "false", PASEO_WEB_UI_ENABLED: "true" },
@@ -203,7 +206,7 @@ try {
   if (keep && address && child.exitCode === null) {
     child.unref();
     console.log("Isolated Paseo is still running for review: " + address);
-    console.log("Stop it with: paseo daemon stop --home " + JSON.stringify(home));
+    console.log("Stop it with: " + stopCommand);
   } else if (child && child.exitCode === null) {
     child.kill("SIGTERM");
     await Promise.race([new Promise((resolve) => child.once("exit", resolve)), delay(5_000)]);

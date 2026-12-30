@@ -436,7 +436,79 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
       [[undefined, "partial-old"], [undefined, "partial-new"]]);
   });
 
-  for (const kind of ["event", "dispatch"]) {
+  await t.test("a card appended just before a crash is not copied when that chat is replaced", async () => {
+    const { bot } = await plugin.rpc({ op: "create", profile: { name: "Lost confirmation" } });
+    const workspace = addWorkspace(bot.id);
+    const tags = { [BOT_METADATA_KEY]: bot.id };
+    addAgent("lost-old", workspace, { archivedAt: new Date(runtime.clock).toISOString(), metadata: tags });
+    await store.bind(bot.id, "lost-old", false);
+    const report = { id: "schedule:run-lost", agentId: "lost-old", at: "2026-01-01T00:00:00.000Z",
+      undelivered: true, data: { name: null, state: "completed", text: "Shown", botId: bot.id } };
+    await reports.write(bot.id, [report]);
+    const main = addAgent("lost-new", workspace, { metadata: tags });
+    runtime.appendError.set("lost-new", (item) => {
+      if (item.id !== report.id) return;
+      timelines("lost-new").push({ item });
+      return new Error("Connection lost");
+    });
+    await plugin.hooks.get("agent.create.after")({ agent: main }, { paseo });
+    assert.deepEqual(await reports.read(bot.id), [{ ...report, agentId: "lost-new" }]);
+    main.archivedAt = new Date(runtime.clock++).toISOString();
+    const next = addAgent("lost-next", workspace, { metadata: tags });
+    await plugin.hooks.get("agent.create.after")({ agent: next }, { paseo });
+    assert.equal((await store.get(bot.id)).agentId, "lost-next");
+    assert.equal(cardEntries("lost-new").length, 1);
+    assert.deepEqual(cardEntries("lost-next"), []);
+    assert.equal((await reports.read(bot.id))[0].undelivered, undefined);
+  });
+
+  await t.test("a main chat archived during delivery leaves the remaining cards untouched and marks the Bot unread", async () => {
+    const { bot } = await plugin.rpc({ op: "create", profile: { name: "Archived during delivery" } });
+    const workspace = addWorkspace(bot.id);
+    const tags = { [BOT_METADATA_KEY]: bot.id };
+    addAgent("midway-old", workspace, { archivedAt: new Date(runtime.clock).toISOString(), metadata: tags });
+    await store.bind(bot.id, "midway-old", false);
+    const pending = ["first", "second", "third"].map((name, i) => ({ id: "schedule:midway-" + name, agentId: "midway-old",
+      at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), undelivered: true,
+      data: { name: null, state: "completed", text: name, botId: bot.id } }));
+    await reports.write(bot.id, pending);
+    const main = addAgent("midway-new", workspace, { metadata: tags });
+    const attempts = [];
+    runtime.appendError.set("midway-new", (item) => {
+      if (item.kind !== SCHEDULE_RESULT_KIND) return;
+      attempts.push(item.id);
+      if (item.id === pending[0].id) return;
+      main.archivedAt = new Date(runtime.clock++).toISOString();
+      return new Error("Unknown agent 'midway-new' requestType=agent.timeline.append.request");
+    });
+    await plugin.hooks.get("agent.create.after")({ agent: main }, { paseo });
+    assert.deepEqual(attempts, pending.slice(0, 2).map(({ id }) => id));
+    assert.deepEqual((await reports.read(bot.id)).map(({ undelivered, agentId }) => [undelivered, agentId]),
+      [[undefined, "midway-new"], [true, "midway-new"], [true, "midway-old"]]);
+    assert.equal((await botList()).find(({ id }) => id === bot.id).unread.agentId, "midway-new");
+    const next = addAgent("midway-next", workspace, { metadata: tags });
+    await plugin.hooks.get("agent.create.after")({ agent: next }, { paseo });
+    assert.deepEqual(cardEntries("midway-next").map(({ id }) => id), pending.slice(1).map(({ id }) => id));
+  });
+
+  await t.test("a live main chat that rejects an event card does not show unread", async () => {
+    const { bot } = await plugin.rpc({ op: "create", profile: { name: "Unloaded main" } });
+    addAgent("unloaded-main", addWorkspace(bot.id), { metadata: { [BOT_METADATA_KEY]: bot.id } });
+    await store.bind(bot.id, "unloaded-main", false);
+    runtime.appendError.set("unloaded-main", () => new Error(
+      "Unknown agent 'unloaded-main' requestType=agent.timeline.append.request"));
+    const tasks = createEventTasks(data);
+    await tasks.dispatch(bot.id, "Review the release", { provider: "codex", model: "model" }, { title: "Review" });
+    const run = (await tasks.pending()).find(({ botId }) => botId === bot.id);
+    await tasks.claim(run.id, "unloaded-main");
+    await tasks.finish(run.id, "failed", { failure: "Provider unavailable" });
+    assert.deepEqual(await plugin.handlers.get("assistant-event-report")({ id: run.id }, { paseo }), { delivered: false });
+    assert.equal((await botList()).find(({ id }) => id === bot.id).unread, undefined);
+    await tasks.reported(run.id);
+  });
+
+  for (const [kind, result] of [["event", "failed"], ["dispatch", "permission"]]) {
+    const badge = result === "failed" ? { failed: true } : { failed: false, permission: true };
     await t.test("a waiting " + kind + " card marks the Bot unread once and again when the next main chat gets it", async () => {
       const { bot } = await plugin.rpc({ op: "create", profile: { name: "Waiting " + kind } });
       const [old, main] = [kind + "-old", kind + "-new"];
@@ -455,7 +527,7 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
       }
       const run = (await tasks.pending()).find(({ botId }) => botId === bot.id);
       await tasks.claim(run.id, old);
-      await tasks.finish(run.id, "failed", { failure: "Provider unavailable" });
+      await tasks.finish(run.id, result);
       const report = () => plugin.handlers.get("assistant-event-report")({ id: run.id }, { paseo });
       const unread = async () => (await botList()).find(({ id }) => id === bot.id).unread;
       let notified = 0;
@@ -464,8 +536,7 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
 
       assert.deepEqual(await report(), { delivered: false });
       const waiting = await unread();
-      assert.equal(waiting?.agentId, old);
-      assert.equal(waiting.failed, true);
+      assert.deepEqual(waiting, { ...badge, agentId: old, id: waiting?.id });
       assert.equal(notified, 1);
       assert.deepEqual(await report(), { delivered: false });
       assert.deepEqual(await unread(), waiting, "a retry must not replace the badge");
@@ -485,7 +556,7 @@ test("Bot result cards belong to the main chat, not the chat that produced them"
       assert.deepEqual(await report(), { delivered: true });
       assert.deepEqual(await report(), { delivered: true });
       assert.deepEqual(cardEntries(main).map(({ id }) => id), ["event:" + run.id]);
-      assert.deepEqual(await unread(), { id: "event:" + run.id, failed: true, agentId: main });
+      assert.deepEqual(await unread(), { ...badge, id: "event:" + run.id, agentId: main });
       await tasks.reported(run.id);
     });
   }

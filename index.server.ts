@@ -3252,9 +3252,10 @@ export default function contribute(server: PluginServerContext) {
             report.data.state === "permission" ? true : undefined, report)) notify();
           return true;
         }
-        // The saved mark below skips this chat on later retries, so the badge is set once per main chat.
+        // The saved mark below skips this chat on later retries, so each card sets the badge once per main chat.
         // Omit the event argument: delivery to the next main chat must still record this event.
-        if (agentId === bot.agentId && await store.recordResult(bot.id, agentId, report.data.state === "failed",
+        // A live chat can also reject the append, for example before the host loads it. That is not a missing main chat.
+        if (agentId === bot.agentId && await reportTargetUnavailable(chat) && await store.recordResult(bot.id, agentId, report.data.state === "failed",
           report.data.state === "permission" ? true : undefined)) notify();
         report = { ...report, agentId, eventTargetUnavailable: true };
         await save(report);
