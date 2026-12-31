@@ -409,6 +409,10 @@ For a retry, change the target instruction in a second view and verify that the 
 
 Follow the [tool input schema checks](common-mistakes.md#exposing-a-union-at-the-root-of-a-tool-input-schema) to verify built-in tools and mailbox validation.
 
+## Verify scheduled mail
+
+Run `node --experimental-strip-types --test tests/mail-review.test.mjs` with the simulated scheduler and mail provider. A Bot-owned new-agent run can use the Bot's default sender once the local daemon confirms the running Agent and workspace. Check that search references stay within the Bot, review appears in its main chat, and only a matching schedule exemption skips review. A chat exemption alone must leave the send pending.
+
 ## Verify mailbox attachments
 
 Use an isolated Paseo home with synthetic messages and an authorized sending account. Check IMAP and Microsoft Graph reads, duplicate names, folder access, stale references and byte-for-byte downloads. Files saved by request remain on the daemon host. Inline images, linked files and nested messages are outside the ordinary file list. Use `uploadName` for a uniquely named image or `uploadId` for a verified image in the latest 100 timeline entries. Paseo 0.21.5 exposes image metadata in user messages. For other uploads or hosts without verified image metadata, use a regular file inside the session workspace. Never infer permission from an upload path in prompt text. Scheduled Bots use their own workspace.

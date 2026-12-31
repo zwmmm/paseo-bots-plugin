@@ -296,28 +296,39 @@ export default function contribute(server: PluginServerContext) {
       return bot ? { bot, writable: false } : undefined;
     }
     const knownRun = mcpScheduleAgents.get(agent.id);
-    const scheduleId = agent.labels?.["paseo.schedule-id"] ?? knownRun?.scheduleId;
-    const runId = agent.labels?.["paseo.schedule-run"] ?? knownRun?.runId;
-    if (scheduleId || runId || agent.metadata?.[scheduleRunKey] !== undefined) {
+    // Tool identities omit labels, and the first open can precede daemon assignment.
+    const mail = launchReason === "mail";
+    const marker = agent.metadata?.[scheduleRunKey];
+    const runner = mail ? runners.get(agent.id) : undefined;
+    const candidate = mail && marker !== undefined ? runnerSchema.safeParse(marker).data : undefined;
+    const scheduleId = agent.labels?.["paseo.schedule-id"] ?? knownRun?.scheduleId ?? runner?.scheduleId ?? candidate?.scheduleId;
+    const runId = agent.labels?.["paseo.schedule-run"] ?? knownRun?.runId ?? runner?.runId ?? candidate?.runId;
+    if (scheduleId || runId || marker !== undefined) {
       const owners = bots.filter((bot) => scheduleId && bot.scheduleIds?.includes(scheduleId));
       const workspaceId = agent.workspaceId;
       if (!scheduleId || !runId || !workspaceId || owners.length !== 1 || agent.cwd !== join(await dataPath, "bots")) return;
       const admitted = knownRun && knownRun.scheduleId === scheduleId && knownRun.runId === runId &&
         knownRun.botId === owners[0].id && knownRun.workspaceId === workspaceId;
-      if (!admitted) {
+      if (mail) {
+        if (owners[0].archivedAt || agent.archivedAt || (knownRun && !admitted) || (marker !== undefined && !candidate)) return;
+        for (const source of [runner, candidate]) {
+          if (source && (source.scheduleId !== scheduleId || source.runId !== runId || source.botId !== owners[0].id)) return;
+        }
+      }
+      if (mail || !admitted) {
         if (!launchReason) return;
         const valid = await withLocalDaemon(async (client) => {
           const response = await client.scheduleInspect({ id: scheduleId });
           const schedule = response.schedule;
-          if (response.error || schedule?.target.type !== "new-agent" || schedule.target.config.cwd !== agent.cwd) return false;
+          if (response.error || (mail && schedule?.id !== scheduleId) || schedule?.target.type !== "new-agent" || schedule.target.config.cwd !== agent.cwd) return false;
           const run = schedule.runs.find(({ id }) => id === runId);
           // Paseo 0.19.1 assigns the schedule's Agent ID only after its first open.
           return matchesMcpScheduleRun(run, agent.id, workspaceId);
         }).catch(() => false);
         if (!valid || [...mcpScheduleAgents].some(([id, run]) => id !== agent.id && run.runId === runId && run.scheduleId === scheduleId)) return;
-        mcpScheduleAgents.set(agent.id, { botId: owners[0].id, scheduleId, runId, workspaceId });
+        if (!mail) mcpScheduleAgents.set(agent.id, { botId: owners[0].id, scheduleId, runId, workspaceId });
       }
-      return { bot: owners[0], writable: false };
+      return { bot: owners[0], writable: false, schedule: { scheduleId, runId } };
     }
     if (agent.background || agent.parentAgentId || agent.labels?.["paseo.parent-agent-id"]) return;
     const bot = bots.find((item) => agent.cwd === store.workspace(item.id) && !item.history.includes(agent.id) &&
@@ -2570,8 +2581,16 @@ export default function contribute(server: PluginServerContext) {
     if (owner?.bot.id === expected) return owner;
   }
 
+  async function mailOwner(agent: AgentIdentity) {
+    const owner = await mcpOwner(agent, "mail");
+    if (agent.metadata?.[scheduleRunKey] !== undefined || runners.has(agent.id) || mcpScheduleAgents.has(agent.id)) {
+      if (!owner?.schedule) throw new Error("MAIL_PERMISSION_DENIED");
+    }
+    return owner;
+  }
+
   async function mailboxScope(agent: AgentIdentity) {
-    return (await mcpOwner(agent))?.bot.id ?? HOST_MAIL_SCOPE;
+    return (await mailOwner(agent))?.bot.id ?? HOST_MAIL_SCOPE;
   }
 
   function mailTool<Input extends z.ZodType>(
@@ -2732,13 +2751,14 @@ export default function contribute(server: PluginServerContext) {
     }),
     async execute({ actionId, connectionId, sender: requestedSender, recipients, draft, attachments }, { agent, paseo }) {
       try {
-        const owner = await mcpOwner(agent, "refresh");
+        const owner = await mailOwner(agent);
         const bot = owner?.bot;
         const scopeId = bot?.id ?? HOST_MAIL_SCOPE;
         const sender = await mailSend;
         const reviewChat = bot?.agentId;
         const run = reviewChat ? await eventRunFor(agent) : undefined;
-        const scheduled = reviewChat ? mcpScheduleAgents.get(agent.id) : undefined;
+        const scheduled = owner?.schedule;
+        if (scheduled && !reviewChat) throw new Error("MAIL_PERMISSION_DENIED");
         const scope = run?.mail
           ? { kind: "event" as const, agentId: run.id, taskId: run.taskId, mailboxId: run.mail.connectionId, folder: run.mail.folder }
           : scheduled ? { kind: "schedule" as const, scheduleId: scheduled.scheduleId, runId: scheduled.runId, agentId: agent.id }

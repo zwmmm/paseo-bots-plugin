@@ -95,3 +95,9 @@ Run `node --experimental-strip-types --test tests/schedule-main-chat.test.mjs` t
 Clearing a model, thinking level, or mode can leave explicit `undefined` fields in a selection. Optional schema fields can retain those keys, which the host rejects when validating a JSON write. Omit unset fields at the settings boundary for both immediate and queued saves. Preserve explicit values such as `false` and `null`.
 
 For [Issue #169](https://github.com/zwmmm/paseo-bots-plugin/issues/169), run `node --experimental-strip-types --test tests/memory-tools.test.mjs` to check the host write contract. Select a custom memory extraction model and reload settings to verify the provider and model persist.
+
+## Assuming session-open identity is available to tools
+
+An Agent can open before the scheduler records its ID, and tool calls can omit launch labels. For scheduled mailbox operations, use run metadata only to locate a candidate. Check the unique Bot owner, target directory, running Agent and workspace with the local daemon before applying Bot permissions. A cached admission alone cannot establish that the run is still active.
+
+For [#181](https://github.com/zwmmm/paseo-bots-plugin/issues/181), run `node --experimental-strip-types --test tests/mail-review.test.mjs` to check delayed assignment, label-free calls, a changed Agent ID and separate chat and schedule exemptions.

@@ -29,7 +29,7 @@ test("chat, schedule and event sends require review unless the host configured t
       metadata: { [EVENT_RUN_KEY]: agentId }, pendingPermissions: [] } }),
     scheduleInspect: async ({ id }) => {
       if (id !== scheduleId) return { error: "missing" };
-      return { schedule: { target: { type: "new-agent", config: { cwd: bots } },
+      return { schedule: { id, target: { type: "new-agent", config: { cwd: bots } },
         runs: [{ id: runId, status: "running", agentId: runningAgent, workspaceId: scheduleSpace }] } };
     },
   };
@@ -268,17 +268,34 @@ test("chat, schedule and event sends require review unless the host configured t
   });
   const scheduledRequest = agentRequest(scheduleAgent, bots, scheduleSpace, { reason: "create", background: true,
     labels: { "paseo.schedule-id": scheduleId, "paseo.schedule-run": runId } });
-  const scheduled = await sendTool(scheduledRequest);
+  await hooks.get("agent.open.before")({ request: scheduledRequest }, { paseo });
+  const identity = { id: scheduleAgent, cwd: bots, workspaceId: scheduleSpace, background: true, metadata: {} };
+  await hooks.get("agent.create.after")({ agent: identity }, { paseo: { agents: { ref: () => ({
+    setMetadata: async (patch) => Object.assign(identity.metadata, patch),
+  }) } } });
+  const send = scheduledRequest.tools.find(({ name }) => name === "mail_send");
+  const scheduled = (input) => send.execute(input, { agent: identity, paseo });
   const connect = scheduledRequest.tools.find(({ name }) => name === "bot_connect");
   assert.ok(connect);
   const scheduledAgent = { ...scheduledRequest, id: scheduleAgent };
   const discover = () => connect.execute({ action: "discover", app: "notion", task: "List tools" },
     { agent: scheduledAgent, paseo: { agents: { ref: () => ({ refresh: async () => ({ agent: scheduledAgent }) }) } } });
   assert.equal((await discover()).text, "CONNECT_UNAVAILABLE");
-  assert.equal((await scheduled(request)).structuredContent.status, "awaiting_confirmation");
+  const assertDenied = async () => {
+    const count = cards.length;
+    assert.equal((await scheduled(request)).text, "MAIL_PERMISSION_DENIED");
+    assert.equal(cards.length, count);
+  };
+  await assertDenied();
+  const searchTool = scheduledRequest.tools.find(({ name }) => name === "mail_search");
+  const searchScheduled = () => searchTool.execute({ connectionId: sender }, { agent: identity, paseo });
+  assert.equal((await searchScheduled()).text, "MAIL_PERMISSION_DENIED");
   runningAgent = scheduleAgent;
-  assert.match((await discover()).text, /connection card/);
+  const [{ reference: scheduledReference }] = JSON.parse((await searchScheduled()).text).messages;
+  assert.equal((await workspaceMail("mail_read", { reference: scheduledReference })).text, "MAIL_REFERENCE_EXPIRED");
   drafts.push((await scheduled(request)).structuredContent);
+  assert.equal(drafts.at(-1).needsSender, false);
+  assert.match((await discover()).text, /connection card/);
 
   const events = createEventTasks(root);
   const cursor = { kind: "graph", url: "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta", since: "2026-12-01T00:00:00Z", syncedAt: 0 };
@@ -378,8 +395,21 @@ test("chat, schedule and event sends require review unless the host configured t
     return call({ op: "mail-settings", change: { action: "review_exemptions", id: sender, revision: account.revision,
       exemption: { botId, actions } } });
   };
+  assert.equal((await setExemptions(["sendChat"])).error, undefined);
+  const pending = (await scheduled({ ...request, draft: { ...request.draft, subject: "Schedule review" } })).structuredContent;
+  assert.equal(pending.status, "awaiting_confirmation");
+  assert.equal(pending.needsSender, false);
+  await review(pending.operationId, { action: "cancel" });
   const configured = await setExemptions(["sendChat", "sendSchedule", "sendEvent"]);
   assert.equal(configured.error, undefined);
+  const marker = identity.metadata["personal-assistants.schedule-run"];
+  identity.metadata["personal-assistants.schedule-run"] = { ...marker, botId: "other" };
+  await assertDenied();
+  identity.metadata["personal-assistants.schedule-run"] = marker;
+  runningAgent = randomUUID();
+  await assertDenied();
+  assert.equal((await searchScheduled()).text, "MAIL_PERMISSION_DENIED");
+  runningAgent = scheduleAgent;
   const eventInput = { recipients: ["audit@example.invalid"], draft: { subject: "Exempt event", bodyText: "Fixture" } };
   for (const [tool, input] of [[chat, { ...request, draft: { ...request.draft, subject: "Exempt chat" } }],
     [scheduled, { ...request, draft: { ...request.draft, subject: "Exempt schedule" } }], [incoming, eventInput]]) {
