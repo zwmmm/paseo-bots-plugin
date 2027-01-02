@@ -155,11 +155,13 @@ const { outputFiles } = await build({
     export { MailSettingsLink, MailManagement, setMailSettingsNavigation } from "./client/mail-settings";
     export { registerMeetingConsole, MeetingRecapCard, MeetingCard, Transcript } from "./client/meetings";
     export { ObsidianReview } from "./client/obsidian-review";
+    export { installReviews } from "./client/reviews";
     export { ReviewDialog } from "./client/review-dialog";
     export { DialogReviewContent } from "./client/review-panel";
     export { Select } from "./client/rnr/select";
     export { ScheduledResult } from "./client/schedule-result";
     export { AssistantSettings } from "./client/settings";
+    export { OpenChat } from "./client/open-chat";
     export { AssistantSidebar } from "./client/sidebar";
     export { SidebarClient } from "./client/sidebar-host";
     export { translations } from "./client/strings";
@@ -176,7 +178,7 @@ function loadPlugin(modules = stubs) {
   return module.exports;
 }
 const {
-  AgentSelect, AssistantSettings, AssistantSidebar, BotPluginSettings, Collection, ConnectSettings,
+  AgentSelect, AssistantSettings, AssistantSidebar, OpenChat, BotPluginSettings, Collection, ConnectSettings,
   DialogReviewContent, EventTaskEditor, EventTaskList, GitHubEventSelect, MailCard, MailManagement,
   MeetingCard, MeetingRecapCard, ObsidianReview, ReviewDialog, ScheduledResult, Select, SidebarClient,
   TeamRow, Transcript, assistantErrorKey, connectAssistantHost, contribute, fetchAssistantList, profile,
@@ -603,6 +605,91 @@ test("a Bot row requests native chat navigation by agent reference", async () =>
   await setImmediate();
   assert.deepEqual(requests, [{ op: "open", id: fixture.id, hostId: "host" }, { op: "list", knownHostIds: ["host"] }]);
   assert.deepEqual(events, [{ screenId: "open-chat", params: { agentId: "agent", serverId: "host" } }]);
+});
+
+function liveChat(id, metadata, hostId = "host") {
+  return { id, hostId, workspaceId: "workspace-" + id, status: "idle", createdAt: id, background: false,
+    metadata, labels: {}, ref: { ...opened, id, hostId, key: JSON.stringify([hostId, id]) } };
+}
+
+test("a live Bot opens immediately while the host is still restoring receipts", async () => {
+  setBots([{ ...fixture, agentId: "agent" }]);
+  sidebarAgents = [liveChat("agent", { "personal-assistants.bot-id": fixture.id })];
+  const visits = [];
+  let finish;
+  openBotRequest = () => new Promise(resolve => { finish = resolve; });
+  renderSidebar({ openScreen: event => visits.push(event.params) });
+  pressHandlers.get("Ally")();
+  await setImmediate();
+  assert.deepEqual(visits, [{ agentId: "agent", serverId: "host" }]);
+  finish({ agent: opened });
+  await setImmediate();
+  assert.equal(visits.length, 1);
+});
+
+test("a live Team opens immediately while the host is still checking its session", async () => {
+  cache.setQueryData(["teams", "host"], { teams: [{ id: "studio", name: "Studio", members: [], agentId: "main" }] });
+  sidebarAgents = [liveChat("main", { "personal-assistants.team": "studio" })];
+  const visits = [];
+  let finish;
+  const owner = connectAssistantHost({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "host" } }) } },
+    rpc: () => new Promise(resolve => { finish = resolve; }),
+  });
+  try {
+    await setImmediate();
+    renderSidebar({ openScreen: event => visits.push(event.params) });
+    pressHandlers.get("teamLabel")();
+    await setImmediate();
+    assert.deepEqual(visits, [{ agentId: "main", serverId: "host" }]);
+    finish({ main: "main" });
+    await setImmediate();
+    assert.equal(visits.length, 1);
+  } finally { owner.disconnect(); }
+});
+
+test("a slow first open shows loading and cannot redirect after another selection", async () => {
+  setBots([fixture, { ...fixture, id: "other", name: "Nova", agentId: "other-main" }]);
+  sidebarAgents = [liveChat("other-main", { "personal-assistants.bot-id": "other" })];
+  const events = [], visits = [];
+  let finish;
+  openBotRequest = ({ id }) => id === "other" ? { agent: sidebarAgents[0].ref }
+    : new Promise(resolve => { finish = resolve; });
+  renderSidebar({ openScreen: event => events.push(event) });
+  pressHandlers.get("Ally")();
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(events.length, 1);
+  const view = mount(() => renderWith(cache, OpenChat, { params: events[0].params, theme,
+    navigation: { openAgent: target => visits.push(target) } }));
+  assert.match(view.html, /aria-label="loading"/);
+  pressHandlers.get("Nova")();
+  await setImmediate();
+  finish({ agent: opened });
+  await setImmediate();
+  view.unmount();
+  assert.deepEqual(events.slice(1).map(e => e.params), [{ agentId: "other-main", serverId: "host" }]);
+  assert.deepEqual(visits, []);
+});
+
+test("a stale Bot binding waits for its own host when only another host or owner matches", async () => {
+  setBots([{ ...fixture, agentId: "agent" }]);
+  sidebarAgents = [liveChat("agent", { "personal-assistants.bot-id": "other" }),
+    liveChat("agent", { "personal-assistants.bot-id": fixture.id }, "peer")];
+  const events = [], visits = [];
+  let finish;
+  openBotRequest = () => new Promise(resolve => { finish = resolve; });
+  renderSidebar({ openScreen: event => events.push(event) });
+  pressHandlers.get("Ally")();
+  await new Promise(resolve => setTimeout(resolve, 120));
+  assert.equal(events.length, 1);
+  const view = mount(() => renderWith(cache, OpenChat, { params: events[0].params, theme,
+    navigation: { openAgent: target => visits.push(target) } }));
+  assert.match(view.html, /aria-label="loading"/);
+  finish({ agent: { ...opened, id: "replacement" } });
+  await setImmediate();
+  view.unmount();
+  assert.equal(events.length, 1);
+  assert.deepEqual(visits, [{ agentId: "replacement", serverId: "host" }]);
 });
 
 function rememberChat(composerClient, id, agent) {
@@ -1240,6 +1327,34 @@ test("the shared Select keeps the selected choice and reports a new value once",
   assert.deepEqual(calls, ["close"]);
   pressHandlers.get("GitHub")();
   assert.deepEqual(calls, ["close", "github", "close"]);
+});
+
+test("a review queue shows only the current step until one final summary", t => {
+  t.mock.method(stubs.react, "useSyncExternalStore", (_, read) => read());
+  let update;
+  const reviews = loadPlugin().installReviews({
+    subscribe(_, __, listener) { update = listener; return Object.assign(() => {}, { ready: Promise.resolve() }); },
+    addComposerPill: () => ({ remove() {} }),
+  }, cache);
+  t.after(() => reviews.dispose());
+  const scope = { agentId: "agent", botId: "primary", anchorId: "first", workspaceId: "workspace" };
+  const receipts = [{ id: "first", name: "Morning", state: "confirmed" }];
+  const render = () => renderWith(cache, reviews.Timeline, {
+    theme, host: { id: "host" }, layout: layouts, agentId: "agent",
+    item: { data: { id: "first", state: "anchor", name: "", receipts } },
+  });
+  update({ scopes: [{ ...scope, revision: 1, draftIds: ["first", "second"] }] });
+  assert.match(render(), /1 \/ 2/);
+  update({ scopes: [{ ...scope, revision: 2, draftIds: ["second"] }] });
+  const pending = render();
+  assert.doesNotMatch(pending, /Morning|reviewConfirmed/);
+  assert.match(pending, /2 \/ 2/);
+  receipts.push({ id: "second", name: "Evening", state: "discarded" });
+  update({ scopes: [] });
+  assert.match(render(), /reviewComplete.*Morning.*reviewConfirmed.*Evening.*reviewDiscarded/);
+  receipts.pop();
+  assert.doesNotMatch(render(), /reviewComplete/);
+  assert.match(render(), /reviewConfirmed.*Morning/);
 });
 
 test("the review dialog uses the host modal and forwards dismissal", () => {

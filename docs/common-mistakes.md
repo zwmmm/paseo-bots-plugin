@@ -4,6 +4,10 @@
 
 An executable path containing spaces is split in a Unix shebang. A worker with a restricted environment may also have no Node executable on its search path. Either case can make CLI discovery or a failure classification test exercise the wrong error. Use [the command fixture](../tests/fixtures/commands.mjs) to launch the same Node binary with a quoted path and forward arguments and signals. Run `node --test tests/connect-providers.test.mjs tests/doubao-worker.test.mjs tests/minutes.test.mjs` with Node installed under a directory containing a space.
 
+## Blocking sidebar navigation on session maintenance
+
+Waiting for an open RPC, receipt restoration or a roster refresh before navigation makes a working click look lost. Match the live foreground Agent against the host, owner and bound ID for both Bots and Teams. Open the matching chat immediately and refresh in the background. If the binding is missing or stale, show loading while the host resolves it. A late response must never take focus from a subsequent selection. Run the [sidebar tests](../tests/sidebar.test.mjs) with delayed opens and mismatched owners.
+
 ## Repeated reads and stale list snapshots
 
 Reading one shared file per owner repeats parsing and can combine different revisions in one response. Read once per request and group by owner. Keep private fields out of the response. Take the final Bot snapshot after asynchronous project discovery, before restoring chats. A snapshot taken earlier can restore a deleted chat binding. Check [mailbox usage](../tests/event-tasks.test.mjs) and [initialization](../tests/store.test.mjs). In a controlled host, remove a Bot while the first project list is pending, then release it. Both local and aggregate lists must omit the removed Bot.
@@ -29,6 +33,10 @@ Check the host's capabilities when selecting models or requesting permission mod
 ## Using chat visibility as proof of ownership
 
 Foreground and background chats both require a verified owner and an active user turn for Bot transfers. Apply those checks to staging and using a marketplace reference as well as local packages. Keep imported instructions inert until the user reviews the draft. Run [Agent scope tests](../tests/agent-scope.test.mjs) and verify that an unattended heartbeat cannot stage an import.
+
+## Making optional input formats mandatory in Agent instructions
+
+An Agent may refuse a valid request before calling a tool if session instructions present a shortcut as a prerequisite. Keep prompt guidance, tool descriptions and validation consistent for delegation and background dispatch. Resolve the exact target from the directory. Test plain names, references to earlier assignments and duplicate names with the [delegation walkthrough](agent-guide.md#delegation) and [routing tests](../tests/delegations.test.mjs).
 
 ## Bypassing the terminal proxy in a download
 
@@ -115,6 +123,8 @@ Registration and subscription readiness do not guarantee that a composer control
 The host truncates composer pills at the trailing edge. Put elapsed time before variable-length meeting titles and use a distinct pause icon. Keep the full title in the accessible label and panel. Mathematical digit characters can switch fallback fonts and look smaller beside the title. Style the timer separately with an actual monospace font. Inherit size, color and weight from the label. Measure all ten digits in the rendered font and compare the glyph height against the title at the same size. Verify with a long title, an hour of elapsed time and a compact viewport. Run the [composer and timeline tests](../tests/sidebar.test.mjs).
 
 ## Checking only a nested view
+
+A queue can share one timeline item and still reopen a dialog for each decision. Keep the card mounted, reset only the current draft and show receipts together after the last decision. A receipt may arrive while the same draft is still in the queue. Count it only once. For independent cards in a shared item, set spacing on their parent. Run the [queue regression](../tests/sidebar.test.mjs) and the [four-edit walkthrough](agent-guide.md#10-host-settings-approvals-and-data) on wide and narrow screens.
 
 A matching transcript view does not verify the surrounding controls. Compare the actual parent panel and each opened view with the corresponding design at the same width. Inspect the title, action placement, dividers and status indicators in both themes. Test Close separately from End and verify the timer continues after reopening. Measure the content inside the panel and let the popover supply the background and border. Fixed heights leave empty space around short messages. Unbounded lists can hide the last rows below the sheet. Animate the anchored desktop panel and let the host animate compact sheets. Verify node identity, bottom alignment and internal scrolling with one line, a long transcript, large text and reduced motion. Use tabular digits and compare the left edges of text actions and body copy. Keep timecodes aligned across wrapped rows and hour boundaries. Audio routes are evidence metadata, not speaker names. Render replay excerpts with the same timestamp, source icon and text as transcripts. Carry source metadata with each selected excerpt instead of inferring it from translated words. Verify both icons with the [transcript and replay tests](../tests/sidebar.test.mjs). Use the replay flag to preserve ordinary topic labels and action owners. Check that routine recognition events do not insert progress rows above scrolling text. Run the [meeting layout tests](../tests/sidebar.test.mjs) and the [isolated meeting walkthrough](agent-guide.md#local-doubao-meetings).
 

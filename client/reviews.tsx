@@ -163,40 +163,51 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
     const localGroup = resolved?.receipts;
     const group = (localGroup?.length ?? 0) > (savedGroup?.length ?? 0) ? localGroup : savedGroup;
     if (!isAnchor && !receipt && !group?.length) return null;
+    const items = group ?? (receipt ? [data] : []);
+    const summary = items.length > 1;
+    const receipts = !isAnchor && items.map((item, index) => {
+      if (item.state === "anchor") return null;
+      const event = item.eventTask;
+      const connect = event && (event.source === "webhook" || event.source === "github") && <QueryClientProvider client={cache}>
+        <EventConnectionButton theme={theme} taskId={event.taskId} source={event.source} hostId={host.id} id={event.botId} />
+      </QueryClientProvider>;
+      const saved = item.created || item.state === "confirmed";
+      const label = event ? "eventSaved" : item.created ? "reviewCreated"
+        : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
+        : rowLabels[item.state];
+      const description = event
+        ? t("eventStatusAtSave", { status: t(event.source === "paseo" ? "eventReady" : event.waiting ? "eventWaiting" : "eventReceiving") })
+        : [item.mcp?.botName, item.name, item.mcp?.pendingReopen && t("mcpPending")].filter(Boolean).join(" · ");
+      if (summary) return <View key={item.id} style={{ ...wrapRow, justifyContent: "space-between", paddingVertical: 4 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <ModalText theme={theme} wrap>{description || String(index + 1)}</ModalText>
+        </View>
+        <ModalText theme={theme} muted>{t(label)}</ModalText>
+        {connect}
+      </View>;
+      return <NoticeCard key={item.id} theme={theme} testID={event ? "bot-event-saved" : item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
+        icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)} action={connect}>
+        <ModalText theme={theme} wrap muted={!!item.mcp || !!event} size={event ? "caption" : "body"}>{description}</ModalText>
+      </NoticeCard>;
+    });
     return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-      {(group ?? (receipt ? [data] : [])).map((item) => {
-        if (item.state === "anchor") return null;
-        if (item.eventTask) {
-          const { botId, taskId, source, waiting } = item.eventTask;
-          const connect = (source === "webhook" || source === "github") && <QueryClientProvider client={cache}>
-            <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
-          </QueryClientProvider>;
-          return <NoticeCard key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
-            <ModalText theme={theme} size="caption" muted>
-              {t("eventStatusAtSave", { status: t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving") })}
-            </ModalText>
-          </NoticeCard>;
-        }
-        const saved = item.created || item.state === "confirmed";
-        const label = item.created ? "reviewCreated"
-          : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
-          : rowLabels[item.state];
-        return <NoticeCard key={item.id} theme={theme} testID={item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
-          icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)}>
-          <ModalText theme={theme} wrap muted={!!item.mcp}>
-            {[item.mcp?.botName, item.name, item.mcp?.pendingReopen && t("mcpPending")].filter(Boolean).join(" · ")}
-          </ModalText>
-        </NoticeCard>;
-      })}
-      {isAnchor && <Slot {...{ scope, theme, host, locked }} row={data} />}
+      {isAnchor ? <Slot {...{ scope, theme, host, locked }} row={data} receipts={group} />
+        : summary ? <NoticeCard theme={theme} testID="paseo-bots-review-summary" title={t("reviewComplete")} icon="ClipboardCheck">
+          {receipts}
+        </NoticeCard> : receipts}
     </UiMetrics>;
   }
 
-  function Slot({ scope, theme, host, locked, row }: {
-    scope: ReviewScope; theme: Theme; host: RowProps["host"]; locked: boolean; row?: ReviewRow;
+  function Slot({ scope, theme, host, locked, row, receipts }: {
+    scope: ReviewScope; theme: Theme; host: RowProps["host"]; locked: boolean; row: ReviewRow; receipts: ReviewRow["receipts"];
   }) {
     const { agentId } = scope;
     const draftId = scope.draftIds[0];
+    // A receipt can arrive before the queue subscription advances past that draft.
+    const completed = receipts?.filter(item => item.id !== draftId).length ?? 0;
+    const total = completed + scope.draftIds.length;
+    const progress = total > 1 ? (completed + 1) + " / " + total : undefined;
+    const [upcoming, setUpcoming] = useState<ReviewDraft>();
     const anchor = useRef<View>(null);
     const lastFocus = useRef<ReturnType<typeof reviewFocus>>(undefined);
     const restoreFocus = useRef<ReturnType<typeof reviewFocus>>(undefined);
@@ -218,19 +229,27 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
       if (focus?.ownsFocus() && focused && focused === client.composers({ agentId })[0]) focus.reveal(true);
     }, [agentId, draftId, scope.conflictId]);
 
+    const content = <ReviewCard key={draftId} {...{ theme, host, scope, locked, client, loadDrafts, dialogOpen, setDialogOpen, progress }}
+      id={draftId} row={draftId === row.id ? row : undefined}
+      initial={upcoming?.id === draftId ? upcoming : undefined}
+      onResolved={(result) => {
+        setUpcoming(result.drafts[0]);
+        if (result.anchor) acceptReceipt(result.anchor);
+      }}
+      onNavigationReady={(inline) => { finishKeyboardNavigation(scope, inline); }}
+      submit={(run) => {
+        const focus = reviewFocus(anchor.current);
+        return submit(agentId, draftId, run, (finished) => {
+          if (finished || scopes?.get(agentId)?.draftIds[0] !== draftId) restoreFocus.current = focus;
+        });
+      }} />;
     return <View ref={anchor} tabIndex={-1} testID="paseo-bots-review-anchor" style={reviewScrollMargin}
       onFocus={() => { lastFocus.current = reviewFocus(anchor.current); }}
       onBlur={() => { lastFocus.current = undefined; }}>
       <QueryClientProvider client={cache}>
-        <ReviewCard key={draftId} {...{ theme, host, scope, locked, client, loadDrafts, acceptReceipt, dialogOpen, setDialogOpen }}
-          id={draftId} row={draftId === row?.id ? row : undefined}
-          onNavigationReady={(inline) => { finishKeyboardNavigation(scope, inline); }}
-          submit={(run) => {
-            const focus = reviewFocus(anchor.current);
-            return submit(agentId, draftId, run, (finished) => {
-              if (finished || scopes?.get(agentId)?.draftIds[0] !== draftId) restoreFocus.current = focus;
-            });
-          }} />
+        <Card testID={progress ? "paseo-bots-review-card" : undefined} style={progress ? reviewFrame(theme) : undefined}>
+          {content}
+        </Card>
       </QueryClientProvider>
     </View>;
   }
@@ -248,12 +267,17 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
   } };
 }
 
-function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, submit, acceptReceipt, dialogOpen, setDialogOpen, onNavigationReady }: {
+function reviewFrame(theme: Theme) {
+  return { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0 };
+}
+
+function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, submit, onResolved, initial, progress, dialogOpen, setDialogOpen, onNavigationReady }: {
   client: PluginClientContext; id: string; row?: ReviewRow; scope: ReviewScope; theme: Theme; host: RowProps["host"];
   locked: boolean; dialogOpen: boolean; setDialogOpen(open: boolean): void;
   loadDrafts(scope: ReviewScope): Promise<{ drafts: ReviewDraft[]; error?: string }>;
   submit(run: () => Promise<boolean>): Promise<void>;
-  acceptReceipt(anchor: ReviewRow): void;
+  progress?: string; initial?: ReviewDraft;
+  onResolved(result: { drafts: ReviewDraft[]; anchor?: ReviewRow }): void;
   onNavigationReady(inline: boolean): void;
 }) {
   const data = useAssistantData();
@@ -274,7 +298,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const maxHeight = Math.floor((Platform.OS === "web" ? viewport ?? height : height) * 0.72);
   const [width, setWidth] = useState<number>();
   const showDetails = useRef(false);
-  const [draft, setDraft] = useState<ReviewDraft>();
+  const [draft, setDraft] = useState(initial);
   const [edited, setEdited] = useState<Profile>();
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [agentFocusRequest, requestAgentFocus] = useState(0);
@@ -355,9 +379,9 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
           return false;
         }
         const next = result.drafts.find((item) => item.id === id);
-        if (result.anchor) acceptReceipt(result.anchor);
+        onResolved(result);
         if (dialogOpen && !next && !result.replacementId) setDialogOpen(false);
-        setDraft(next);
+        if (next) setDraft(next);
         return !next;
       } catch {
         // The server may have applied the operation before the connection dropped.
@@ -389,13 +413,14 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
   const dialogDraft = active && usesReviewDialog(active) ? active : undefined;
   const mcp = active?.kind === "mcp.change" ? active : row?.mcp;
   const changed = scope.conflictId === id || row?.conflict;
-  if (dialogDraft || mcp || dialogOpen) {
+  const owner = mcp?.botName ?? (dialogDraft?.kind === "bot.edit" ? dialogDraft.before.name
+    : dialogDraft?.kind === "skill.edit" || dialogDraft?.kind === "skill.manage" ? dialogDraft.owner : name);
+  const hostName = host.label?.trim() || host.id;
+  if ((!progress && (dialogDraft || mcp)) || dialogOpen) {
     const mcpTitle = mcp && ({ create: "mcpReviewAdd", edit: "mcpReviewEdit", delete: "mcpReviewDelete" } as const)[mcp.action];
     const label = title ?? t(mcpTitle ?? "reviewOpen");
     const labels = dialogDraft && reviewLabels(dialogDraft);
     const disabled = locked || loading || loadFailed || error === "reviewExpired";
-    const owner = mcp?.botName ?? (dialogDraft?.kind === "bot.edit" ? dialogDraft.before.name
-      : dialogDraft?.kind === "skill.edit" || dialogDraft?.kind === "skill.manage" ? dialogDraft.owner : name);
     return <>
       <View ref={dialogNotice} testID="paseo-bots-review-trigger">
         <NoticeCard theme={theme} testID={mcp ? "bot-mcp-review" : "paseo-bots-change-review"} title={label} icon={mcp ? "Plug" : "ClipboardCheck"}
@@ -404,7 +429,7 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
         </NoticeCard>
       </View>
       <ReviewDialog open={dialogOpen} title={label}
-        owner={[owner, host.label?.trim() || host.id].filter(Boolean).join(" · ")}
+        owner={[owner, hostName].filter(Boolean).join(" · ")}
         theme={theme} onClose={() => {
           if (locked) return;
           restoreDialogFocus.current = true;
@@ -426,23 +451,32 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       </ReviewDialog>
     </>;
   }
-  const icon = active?.kind === "event-task.change" ? "Zap" : active?.kind === "task.change" ? "CalendarClock"
+  const icon = mcp ? "Plug" : active?.kind === "event-task.change" ? "Zap" : active?.kind === "task.change" ? "CalendarClock"
     : active?.kind === "bot.create" ? "Bot" : "ClipboardCheck";
   const identity = <CardTitle theme={theme} icon={icon}>{name || t("reviewOpen")}</CardTitle>;
-  const status = <ModalText theme={theme} muted>{t(state)}</ModalText>;
+  const status = <ModalText theme={theme} muted>{progress && state === "reviewPending" ? progress : t(state)}</ModalText>;
   const action = title && <ModalText theme={theme} muted>{title}</ModalText>;
-  return <Card ref={card} testID="paseo-bots-review-card" onLayout={({ nativeEvent }) => {
+  return <View ref={card} testID={progress ? undefined : "paseo-bots-review-card"} onLayout={({ nativeEvent }) => {
     setWidth(nativeEvent.layout.width);
     if (showDetails.current) {
       showDetails.current = false;
       reviewFocus(card.current)?.reveal();
     }
   }} style={{
-    ...reviewScrollMargin, maxHeight, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 12, backgroundColor: theme.colors.surface0,
+    ...reviewScrollMargin, maxHeight, ...(!progress && reviewFrame(theme)),
   }}>
     <CardHeader testID="paseo-bots-review-header" style={{ gap: 4, paddingHorizontal: width && width < 396 ? 12 : 16,
       paddingTop: width && width < 396 ? 12 : 16, paddingBottom: active ? 0 : 12 }} accessibilityLiveRegion="polite">
-      {active?.kind === "event-task.change" ? <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+      {progress ? <>
+        <View style={{ ...wrapRow, justifyContent: "space-between" }}>
+          <View style={{ flex: 1, minWidth: 0 }}><CardTitle theme={theme} icon={icon}>{title || t("reviewOpen")}</CardTitle></View>
+          {status}
+        </View>
+        {(name || dialogDraft) && <View style={wrapRow}>
+          {!!name && <ModalText theme={theme} wrap>{name}</ModalText>}
+          {dialogDraft && <ModalText theme={theme} muted wrap>{[owner !== name && owner, hostName].filter(Boolean).join(" · ")}</ModalText>}
+        </View>}
+      </> : active?.kind === "event-task.change" ? <View style={{ ...wrapRow, justifyContent: "space-between" }}>
         <CardTitle theme={theme} icon={icon}>{title}</CardTitle>{status}
       </View> : active?.kind === "bot.create" ? <View style={{ ...wrapRow, justifyContent: "space-between", alignItems: "flex-start" }}>
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>{identity}{status}</View>
@@ -477,5 +511,5 @@ function ReviewCard({ client, id, row, scope, theme, host, locked, loadDrafts, s
       }}
       onRetryTask={(index) => void resolve("retry", index)}
       onRetry={loadFailed ? () => setAttempt((count) => count + 1) : undefined} />
-  </Card>;
+  </View>;
 }

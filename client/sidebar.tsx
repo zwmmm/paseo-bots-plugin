@@ -1,3 +1,4 @@
+import { openChat } from "./open-chat";
 import { useSidebarComposer } from "./sidebar-host";
 import { TeamAvatar, TeamEditor, TeamMenu, TeamStop, useSidebarTeams, type TeamTile } from "./teams";
 import { TEAM, type Team } from "../shared/teams";
@@ -345,12 +346,6 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
   }
   const listedBots = useMemo(() => botList.data?.bots && [...botList.data.bots, ...teams.tiles],
     [botList.data?.bots, teams.tiles]);
-  function openTeam(id: string, serverId: string) {
-    const request = ++latestOpen.current;
-    void teams.run({ op: "open", id }, serverId).then(result => {
-      if (result?.main && request === latestOpen.current) openScreen({ screenId: "open-chat", params: { agentId: result.main, serverId } });
-    });
-  }
   const sortedBots = useMemo(() => listedBots && sortSidebarBots(listedBots, host.id, order.keys),
     [listedBots, host.id, order.keys]);
   const orderedBots = useMemo(() => sortedBots?.filter(({ archivedAt }) => !archivedAt), [sortedBots]);
@@ -392,9 +387,10 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
     }
   }
   const chats = useAgents({
-    where: a => !a.background && !a.metadata[TEAM] && !!sidebarBotId(a, a.hostId),
+    where: a => !a.background && (!!a.metadata[TEAM] || !!sidebarBotId(a, a.hostId)),
     orderBy: "createdAt",
     groupBy: a => {
+      if (a.metadata[TEAM]) return ["state:team:" + a.metadata[TEAM]];
       const state = a.status === "closed" ? "closed" : a.attentionReason === "permission" ? "choice" : a.requiresAttention ? "unread"
         : a.status === "running" || a.status === "initializing" || a.backgroundWork?.count ? "running" : "idle";
       return [a.workspaceId, "state:" + state, "state:bot:" + sidebarBotId(a, a.hostId)];
@@ -444,28 +440,43 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
       ordered.find(ref => inState(ref, "running")) ?? ordered[0] ?? main;
   }
 
-  function openAgent(ref: AgentRef) {
-    openScreen({ screenId: "open-chat", params: { agentId: ref.id, serverId: ref.hostId } });
-  }
-
   function isUnavailable(bot: Bot) {
     const appHost = hosts.find(({ serverId }) => serverId === bot.hostId);
     return Boolean(bot.offline || (appHost && appHost.status !== "online"));
   }
 
-  function openBot(bot: Bot) {
-    if (isTeam(bot)) return openTeam(bot.id, bot.hostId);
+  function liveMain(bot: Bot) {
+    if (!bot.agentId) return;
+    const key = (isTeam(bot) ? "state:team:" : "state:bot:") + bot.id;
+    return chats.find(group => group.key === key)?.items.find(ref =>
+      ref.hostId === (bot.hostId ?? host.id) && ref.id === bot.agentId);
+  }
+
+  function openTeam(id: string, serverId: string, main?: AgentRef) {
     const request = ++latestOpen.current;
+    const result = teams.run({ op: "open", id }, serverId);
+    openChat(openScreen, serverId, main?.id ?? result.then(r => r?.main), () => request === latestOpen.current);
+  }
+
+  function openBot(bot: Bot) {
+    const main = liveMain(bot);
+    if (isTeam(bot)) return openTeam(bot.id, bot.hostId, main);
+    const request = ++latestOpen.current;
+    const current = () => request === latestOpen.current;
     data.setError("");
-    void data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(async ({ agent, waitingAgentIds }) => {
-      if (!agent || request !== latestOpen.current) return;
-      const target = await preferredChat(bot, agent, waitingAgentIds);
-      if (request !== latestOpen.current) return;
-      openAgent(target);
-      if (agent.id !== bot.agentId) void botList.refetch();
-    }).catch((error) => {
-      if (request === latestOpen.current) data.setError(data.label(error));
+    // Restore receipts even on a warm open. A late reply must never steal focus.
+    const restored = data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(result => {
+      if (result.agent && result.agent.id !== bot.agentId) void botList.refetch();
+      return result;
+    }).catch(error => {
+      if (current()) data.setError(data.label(error));
     });
+    async function resolve() {
+      if (main) return (await preferredChat(bot, main)).id;
+      const result = await restored;
+      if (result?.agent && current()) return (await preferredChat(bot, result.agent, result.waitingAgentIds)).id;
+    }
+    openChat(openScreen, bot.hostId ?? host.id, resolve(), current);
   }
 
   const moving = useRef(false);

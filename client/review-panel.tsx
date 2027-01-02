@@ -400,6 +400,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     }
   }, []);
   const labels = draft && reviewLabels(draft);
+  const showChanges = draft && usesReviewDialog(draft);
   const creation = draft?.kind === "bot.create" ? draft : undefined;
   const created = creation?.created === true;
   const skills = creation?.skills;
@@ -444,7 +445,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
   const taskAction = draft?.kind === "task.change" ? draft.action : undefined;
   const runsWithPermissions = taskAction && !["delete", "pause"].includes(taskAction);
   const unattended = !created && tasks?.some((candidate, index) => selectedTasks.includes(index) && isUnattendedMode(candidate.agent?.modeId));
-  const permissionHint = unattended ? "scheduleUnattended" : runsWithPermissions ? taskReviewPermissionHint(task)
+  const permissionHint = showChanges ? undefined : unattended ? "scheduleUnattended" : runsWithPermissions ? taskReviewPermissionHint(task)
     : creation && !created && selectedTasks.length > 0 ? "schedulePermissionHint" : undefined;
   const bodyStyle: ViewStyle & { overscrollBehaviorY?: "contain" } = {
     flexGrow: 0, flexShrink: 1, minHeight: 0,
@@ -454,7 +455,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     if (!expanded) onExpand();
     setExpanded(!expanded);
   };
-  const confirm = labels && !created && <Button fullWidth theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove"}
+  const confirm = labels && !created && <Button fullWidth theme={theme} label={t(labels.confirm)} primary danger={labels.confirm === "remove" || labels.confirm === "mcpConfirmDelete"}
     disabled={disabled} busy={pending === "confirm"} onPress={() => onResolve("confirm")} />;
   const retry = retryTask && retryIndex !== undefined && <Button fullWidth theme={theme} outline
     label={t("reviewRetryTask", { name: retryTask.name ?? t("reviewUnnamedSchedule") })}
@@ -505,14 +506,15 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
             {taskDetails}
           </Disclosure>)}
       </View>}
-      {(draft.kind === "skill.create" || draft.kind === "skill.manage") &&
+      {showChanges && <DialogReviewContent {...{ draft, theme, t, profileNames }} />}
+      {!showChanges && (draft.kind === "skill.create" || draft.kind === "skill.manage") &&
         <Disclosure theme={theme} icon="FileText" title={t("reviewDetails")}
           expanded={expanded} onToggle={toggleDetails}>
           {draft.kind === "skill.create" && <SkillContent {...{ draft, theme, t }} />}
           {draft.kind === "skill.manage" && <SkillManagement {...{ draft, theme, t }} />}
         </Disclosure>}
-      {draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t, profileNames }} />}
-      {draft.kind === "task.change" && <>
+      {!showChanges && draft.kind === "event-task.change" && <EventTaskReviewContent {...{ draft, theme, t, profileNames }} />}
+      {!showChanges && draft.kind === "task.change" && <>
         <View style={{ ...row, flexWrap: "wrap", gap: 12, alignItems: "flex-start" }}>
           {!expanded && timing && <Field theme={theme} label={t("reviewCadence")}><ModalText theme={theme}>{timing}</ModalText></Field>}
           <Field theme={theme} label={t("reviewPermissionMode")}><ModalText theme={theme}>{permission}</ModalText></Field>
@@ -525,7 +527,7 @@ export function ReviewPanel({ draft, theme, t, error, changed, loading, disabled
     {(draft || error || changed || onRetry) && <View testID="paseo-bots-review-footer" style={{
       flexShrink: 0, paddingHorizontal: 16, paddingBottom: nearCenter ? 72 : 16,
     }}>
-      {changed && <ModalText theme={theme} muted>{t("reviewRecheck")}</ModalText>}
+      {changed && <ModalText theme={theme} muted>{t(draft?.kind === "mcp.change" ? "mcpReviewRecheck" : "reviewRecheck")}</ModalText>}
       {creation && (error || fallbackTaskError)
         ? <Message theme={theme} text={error || fallbackTaskError} /> : <Status theme={theme} text={error} />}
       {failures.length > 0 && <ModalText theme={theme} muted size="caption">{t("reviewFailedTaskCount", { count: failures.length })}</ModalText>}
