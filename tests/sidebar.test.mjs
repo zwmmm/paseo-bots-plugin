@@ -155,6 +155,7 @@ const { outputFiles } = await build({
     export { MailSettingsLink, MailManagement, setMailSettingsNavigation } from "./client/mail-settings";
     export { registerMeetingConsole, MeetingRecapCard, MeetingCard, Transcript } from "./client/meetings";
     export { ObsidianReview } from "./client/obsidian-review";
+    export { installReviews } from "./client/reviews";
     export { ReviewDialog } from "./client/review-dialog";
     export { DialogReviewContent } from "./client/review-panel";
     export { Select } from "./client/rnr/select";
@@ -1240,6 +1241,34 @@ test("the shared Select keeps the selected choice and reports a new value once",
   assert.deepEqual(calls, ["close"]);
   pressHandlers.get("GitHub")();
   assert.deepEqual(calls, ["close", "github", "close"]);
+});
+
+test("a review queue shows only the current step until one final summary", t => {
+  t.mock.method(stubs.react, "useSyncExternalStore", (_, read) => read());
+  let update;
+  const reviews = loadPlugin().installReviews({
+    subscribe(_, __, listener) { update = listener; return Object.assign(() => {}, { ready: Promise.resolve() }); },
+    addComposerPill: () => ({ remove() {} }),
+  }, cache);
+  t.after(() => reviews.dispose());
+  const scope = { agentId: "agent", botId: "primary", anchorId: "first", workspaceId: "workspace" };
+  const receipts = [{ id: "first", name: "Morning", state: "confirmed" }];
+  const render = () => renderWith(cache, reviews.Timeline, {
+    theme, host: { id: "host" }, layout: layouts, agentId: "agent",
+    item: { data: { id: "first", state: "anchor", name: "", receipts } },
+  });
+  update({ scopes: [{ ...scope, revision: 1, draftIds: ["first", "second"] }] });
+  assert.match(render(), /1 \/ 2/);
+  update({ scopes: [{ ...scope, revision: 2, draftIds: ["second"] }] });
+  const pending = render();
+  assert.doesNotMatch(pending, /Morning|reviewConfirmed/);
+  assert.match(pending, /2 \/ 2/);
+  receipts.push({ id: "second", name: "Evening", state: "discarded" });
+  update({ scopes: [] });
+  assert.match(render(), /reviewComplete.*Morning.*reviewConfirmed.*Evening.*reviewDiscarded/);
+  receipts.pop();
+  assert.doesNotMatch(render(), /reviewComplete/);
+  assert.match(render(), /reviewConfirmed.*Morning/);
 });
 
 test("the review dialog uses the host modal and forwards dismissal", () => {
