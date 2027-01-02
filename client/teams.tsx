@@ -73,7 +73,8 @@ function useTeamActions(hostId: string) {
     try {
       const r = await call(owner, input);
       if (r.error) throw Error(r.error);
-      await cache.invalidateQueries({ queryKey: ["teams", owner] });
+      const refresh = cache.invalidateQueries({ queryKey: ["teams", owner] });
+      if (input.op !== "open") await refresh;
       return r;
     } catch (e) {
       setError(label(e));

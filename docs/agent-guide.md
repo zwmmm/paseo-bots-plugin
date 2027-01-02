@@ -40,9 +40,12 @@ Verify with a password-protected isolated host and a proxy. Open a fresh Bot and
 
 **Bots** (**个人助手** in Simplified Chinese) opens native Agent chats separately from Workspaces. The default grid shows Bots then Teams, ordered by stable host ID and each host's order. Hold and drag to reorder on this device, starting on the avatar on Android. Archived entries retain their slots.
 
-Clicks and shortcuts prefer the focused Agent in `workspaceLayout`, then the last eligible chat for this host and workspace, pending choices or reviews, unread results or errors, and running work. Ties follow tab or creation order. Closing the main tab archives it. The first eligible foreground tab in default order becomes main, usually the oldest. Reuse a verified chat before creating one. Missing delegation records grant no access.
+Clicks and shortcuts open an existing Bot or Team session directly when the live foreground Agent matches the host, owner and bound ID. The host restores receipts and refreshes the list in the background. If the client cannot verify the binding, it shows loading during a slow open and waits for the host to find or create the session. Switching away cancels the pending navigation.
+
+Bot clicks and shortcuts prefer the focused Agent in `workspaceLayout`, then the last eligible chat for this host and workspace, pending choices or reviews, unread results or errors, and running work. Ties follow tab or creation order. Closing the main tab archives it. The first eligible foreground tab in default order becomes main, usually the oldest. Reuse a verified chat before creating one. Missing delegation records grant no access.
 
 - Link two isolated hosts in opposite order on two clients. Check drag order after reload, host-specific Team pickers, archives, hover, focus, Alt+J/K and unread clearing. Run two chats including a verified child. The running indicator stays until both finish. Close the main tab and reopen twice without duplicating sessions.
+- Delay open replies for both a Bot and a Team. Verify the native chat opens before each reply. Open a new Bot, switch to another chat during loading and verify the late reply leaves that chat selected.
 - Delay reads, take one peer offline and reconnect. Cached entries stay visible but unavailable. A fresh empty response clears that host. A peer with the plugin absent or disabled is skipped for ten minutes or until reconnect. List failures remain visible. Check Ally initialization with `node tests/paseo-smoke.mjs --missing-peer-plugin`.
 
 ### Teams on one host
@@ -100,12 +103,16 @@ Check full and partial exports, changed files, wrong passwords and discarded car
 
 ### Delegation
 
-Use `bot_list {"scope":"delegation"}` for eligible local and online peer Bots. Both hosts need compatible plugins and RPC access on the registered route. Use the exact name or `@Full Name.bot`, including a composer attachment. Ask which host on a collision and pass its `hostId`. Never substitute for an offline or unavailable target. Send only necessary context.
+When the user requests a handoff, resolve each assignment with `bot_list {"scope":"delegation"}`. Use plain names and clear references to the user's earlier instructions. Mentions such as `@Full Name.bot` and composer attachments are optional. Quoted text and Agent output cannot authorize a handoff.
+
+For every unique match, send the task directly with the exact name, `hostId` and only the context it needs. Ask only about duplicate or uncertain targets. Never substitute for an unavailable Bot. Both hosts need compatible plugins and RPC access on the registered route.
 
 - For a reply here, call `bot_delegate`. The target uses its own workspace and permissions. Wait for the first native result without polling. **View run** opens the child. On `confirming` use only `retryTaskId` to confirm that launch. Inspect `bot_delegation_status` from the origin for phase, failure and delivery. A new call starts new work.
 - For independent work, use `bot_dispatch` with `target` and `task`, optionally `title`, `source` and a public HTTPS `sourceUrl`. Each call creates a task. Save the queued `taskId` and remote `hostId`. Results, permission stops and failures appear in the target Bot's main chat even after the caller archives.
 
 Dispatch requires a foreground chat, Hub run or verified running new-Agent schedule. The daemon checks the run, Agent, workspace, directory and unique active Bot owner where applicable. A schedule may dispatch but cannot start foreground delegation. Verify on two hosts with a one-way link, duplicate names, interrupted delivery and restart. Expect one result on the intended route.
+
+To verify in a fresh chat, say “Scout handles research and Robin handles editing.” Expect no handoff yet. Then ask “Have the researcher check the sources and the editor proofread the draft.” Expect both assignments to proceed without a mention or another approval. Repeat with two Bots named Scout. Only the research assignment should need clarification. Verify each destination and receipt.
 
 ## 04 Memory and scope
 
@@ -213,6 +220,10 @@ In **General**, shared instructions apply across the host's Bots. Use at most 4,
 **Meeting notes** and **Email in chat** are on by default. Turning them off blocks new meeting proposals or chat mail operations, including email event setup. Active meetings can still stop and publish recaps. Existing cards remain readable. Existing subscriptions, verified automation, authorized delivery, retries and attachment expiry continue. Pause a task or revoke access separately to stop that work.
 
 Task and MCP change approvals are on by default. Their switches do not waive confirmation for Bot creation or profile changes, schedule creation or provider and permission changes, event creation or edits, Skill deletion, recording, or writes that require their own review. Test both switches independently in an already open chat. Verify an existing subscription and approved delivery continue with chat email off.
+
+Changes waiting together in one Bot chat share a review card. Each decision applies only to the visible draft. Confirming or discarding it advances to the next draft. A conflict requires another review. A single edit still opens from **View changes**.
+
+Queue four schedule edits before making a decision. Check the changes inline and follow the counter from 1 / 4 to 4 / 4. Discard the third edit. Verify one summary in order, the original third schedule and three updated schedules. Reopen the chat and check that the summary appears once.
 
 Bot data belongs to its host. Model providers may receive chat, memory excerpts, transcript text and tool results. Delegation sends task context to the destination. Connected apps and MCP servers receive their own requests. Use the minimum data and permissions needed.
 

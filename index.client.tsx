@@ -15,8 +15,9 @@ import { MailCard } from "./client/mail-card";
 import { mailConnectionTimeline } from "./client/mail-timeline";
 import type { ZodType } from "zod";
 import { useEffect } from "react";
+import { OpenChat } from "./client/open-chat";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { type PluginClientContext, type PluginTimelineRendererContribution, type PluginScreenProps, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
+import { type PluginClientContext, type PluginTimelineRendererContribution, type PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { identifySidebarHost, registerSidebar, SidebarClient, useSidebarHost } from "./client/sidebar-host";
 import { AssistantSidebar } from "./client/sidebar";
 import { connectAssistantHost } from "./client/data";
@@ -32,15 +33,6 @@ import { delegationTimeline } from "./client/delegation-timeline";
 import { registerBotShortcuts } from "./client/bot-shortcuts";
 import { PrivateMcpAuthNotice } from "./client/private-mcp";
 import { privateMcpAuth, privateMcpAuthKind, privateMcpTimeline } from "./client/private-mcp-timeline";
-
-function OpenChat({ navigation, params }: PluginScreenProps) {
-  // Paseo 0.17 exposes native Agent navigation to screens, but not to sidebar items.
-  const { agentId, serverId } = params;
-  useEffect(() => {
-    if (navigation && agentId && serverId) navigation.openAgent({ agentId, serverId });
-  }, [navigation, agentId, serverId]);
-  return null;
-}
 
 export default function contribute(client: PluginClientContext) {
   let mailRequest: { resume?: () => void } | undefined;
