@@ -30,6 +30,10 @@ Check the host's capabilities when selecting models or requesting permission mod
 
 Foreground and background chats both require a verified owner and an active user turn for Bot transfers. Apply those checks to staging and using a marketplace reference as well as local packages. Keep imported instructions inert until the user reviews the draft. Run [Agent scope tests](../tests/agent-scope.test.mjs) and verify that an unattended heartbeat cannot stage an import.
 
+## Making optional input formats mandatory in Agent instructions
+
+An Agent may refuse a valid request before calling a tool if session instructions present a shortcut as a prerequisite. Keep prompt guidance, tool descriptions and validation consistent for delegation and background dispatch. Resolve the exact target from the directory. Test plain names, references to earlier assignments and duplicate names with the [delegation walkthrough](agent-guide.md#delegation) and [routing tests](../tests/delegations.test.mjs).
+
 ## Bypassing the terminal proxy in a download
 
 A direct fetch in a new service can silently ignore the daemon's proxy. Use [the shared HTTP transport](../server/http-proxy.ts) for remote requests. Keep destination and redirect checks in the service. Keep authenticated local daemon traffic separate. Test a rejecting proxy, an excluded destination and cancellation in [marketplace imports](../tests/bot-import.test.mjs) and [Connect](../tests/connect-providers.test.mjs).
