@@ -214,6 +214,8 @@ In **General**, shared instructions apply across the host's Bots. Use at most 4,
 
 Task and MCP change approvals are on by default. Their switches do not waive confirmation for Bot creation or profile changes, schedule creation or provider and permission changes, event creation or edits, Skill deletion, recording, or writes that require their own review. Test both switches independently in an already open chat. Verify an existing subscription and approved delivery continue with chat email off.
 
+Queue three changes in one chat. Review them one at a time. After two decisions, check for 12 px between the receipts and before the remaining review card. Finish the last review and reopen the chat. The three receipts should keep their order and spacing.
+
 Bot data belongs to its host. Model providers may receive chat, memory excerpts, transcript text and tool results. Delegation sends task context to the destination. Connected apps and MCP servers receive their own requests. Use the minimum data and permissions needed.
 
 ## Execution boundaries and completion checks

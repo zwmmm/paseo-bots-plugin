@@ -164,31 +164,33 @@ export function installReviews(client: PluginClientContext, cache: QueryClient) 
     const group = (localGroup?.length ?? 0) > (savedGroup?.length ?? 0) ? localGroup : savedGroup;
     if (!isAnchor && !receipt && !group?.length) return null;
     return <UiMetrics compact={layout.compact || layout.platform !== "web"}>
-      {(group ?? (receipt ? [data] : [])).map((item) => {
-        if (item.state === "anchor") return null;
-        if (item.eventTask) {
-          const { botId, taskId, source, waiting } = item.eventTask;
-          const connect = (source === "webhook" || source === "github") && <QueryClientProvider client={cache}>
-            <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
-          </QueryClientProvider>;
-          return <NoticeCard key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
-            <ModalText theme={theme} size="caption" muted>
-              {t("eventStatusAtSave", { status: t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving") })}
+      <View style={{ gap: 12 }}>
+        {(group ?? (receipt ? [data] : [])).map((item) => {
+          if (item.state === "anchor") return null;
+          if (item.eventTask) {
+            const { botId, taskId, source, waiting } = item.eventTask;
+            const connect = (source === "webhook" || source === "github") && <QueryClientProvider client={cache}>
+              <EventConnectionButton {...{ theme, taskId, source }} hostId={host.id} id={botId} />
+            </QueryClientProvider>;
+            return <NoticeCard key={item.id} theme={theme} testID="bot-event-saved" icon="CircleCheck" tone={theme.colors.statusSuccess} title={t("eventSaved")} action={connect}>
+              <ModalText theme={theme} size="caption" muted>
+                {t("eventStatusAtSave", { status: t(source === "paseo" ? "eventReady" : waiting ? "eventWaiting" : "eventReceiving") })}
+              </ModalText>
+            </NoticeCard>;
+          }
+          const saved = item.created || item.state === "confirmed";
+          const label = item.created ? "reviewCreated"
+            : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
+            : rowLabels[item.state];
+          return <NoticeCard key={item.id} theme={theme} testID={item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
+            icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)}>
+            <ModalText theme={theme} wrap muted={!!item.mcp}>
+              {[item.mcp?.botName, item.name, item.mcp?.pendingReopen && t("mcpPending")].filter(Boolean).join(" · ")}
             </ModalText>
           </NoticeCard>;
-        }
-        const saved = item.created || item.state === "confirmed";
-        const label = item.created ? "reviewCreated"
-          : saved && item.mcp ? (item.mcp.action === "delete" ? "mcpDeleted" : "mcpSaved")
-          : rowLabels[item.state];
-        return <NoticeCard key={item.id} theme={theme} testID={item.mcp ? "bot-mcp-receipt" : "paseo-bots-review-receipt"}
-          icon={saved ? "CircleCheck" : "Info"} tone={saved ? theme.colors.statusSuccess : undefined} title={t(label)}>
-          <ModalText theme={theme} wrap muted={!!item.mcp}>
-            {[item.mcp?.botName, item.name, item.mcp?.pendingReopen && t("mcpPending")].filter(Boolean).join(" · ")}
-          </ModalText>
-        </NoticeCard>;
-      })}
-      {isAnchor && <Slot {...{ scope, theme, host, locked }} row={data} />}
+        })}
+        {isAnchor && <Slot {...{ scope, theme, host, locked }} row={data} />}
+      </View>
     </UiMetrics>;
   }
 
