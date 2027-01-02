@@ -3,15 +3,20 @@ import { useTranslation, type PluginScreenProps, type PluginSidebarItemProps } f
 import { messages } from "./strings";
 import { ModalLoading, Status } from "./ui";
 
-// The sidebar can open plugin screens, but only a screen can navigate to a native Agent.
+// Older hosts expose native navigation only inside a plugin screen.
 // Keep unresolved requests in memory. A URL must never initiate chat creation.
 let sequence = 0;
 let pending: { key: string; serverId: string; target: Promise<string | undefined> } | undefined;
 
-export function openChat(openScreen: PluginSidebarItemProps["openScreen"], serverId: string,
+export type ChatNavigation = Pick<PluginSidebarItemProps, "openScreen"> & { navigation?: PluginScreenProps["navigation"] };
+
+export function openChat({ navigation, openScreen }: ChatNavigation, serverId: string,
   target: string | Promise<string | undefined>, current: () => boolean) {
   pending = undefined;
-  const visit = (agentId: string) => openScreen({ screenId: "open-chat", params: { agentId, serverId } });
+  const visit = (agentId: string) => {
+    if (navigation?.openAgent) navigation.openAgent({ agentId, serverId });
+    else openScreen({ screenId: "open-chat", params: { agentId, serverId } });
+  };
   if (typeof target === "string") return visit(target);
   // Skip the loading screen for quick local reads. Once mounted it owns navigation.
   let handedOff = false;
@@ -21,7 +26,7 @@ export function openChat(openScreen: PluginSidebarItemProps["openScreen"], serve
     handedOff = true;
     pending = { key, serverId, target: target.then(id => current() ? id : undefined) };
     openScreen({ screenId: "open-chat", params: { pending: key, serverId } });
-  }, 80);
+  }, 0);
   void target.then(agentId => {
     clearTimeout(timer);
     if (agentId && !handedOff && current()) visit(agentId);

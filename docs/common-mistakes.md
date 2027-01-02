@@ -6,7 +6,7 @@ An executable path containing spaces is split in a Unix shebang. A worker with a
 
 ## Blocking sidebar navigation on session maintenance
 
-Waiting for an open RPC, receipt restoration or a roster refresh before navigation makes a working click look lost. Match the live foreground Agent against the host, owner and bound ID for both Bots and Teams. Open the matching chat immediately and refresh in the background. If the binding is missing or stale, show loading while the host resolves it. A late response must never take focus from a subsequent selection. Run the [sidebar tests](../tests/sidebar.test.mjs) with delayed opens and mismatched owners.
+Waiting for an open RPC, receipt restoration or a roster refresh before navigation makes a working click look lost. Match the live foreground Agent against the host, owner and bound ID for both Bots and Teams. Open the matching chat immediately and refresh in the background. If the binding is missing or stale, show loading while the host resolves it. A late response must never take focus from a subsequent selection. A cached ID alone does not guarantee immediate navigation. An intermediate plugin screen or a saved-tab read can still delay the switch. Check for native sidebar navigation, restore the last tab ahead of time and navigate directly on an accepted press. Navigating on pointer down can interrupt long-press sorting. Run the [sidebar tests](../tests/sidebar.test.mjs) with delayed opens and mismatched owners. In Web, measure click to workspace navigation separately from the first visible message.
 
 ## Repeated reads and stale list snapshots
 

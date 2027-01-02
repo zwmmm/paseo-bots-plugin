@@ -1,4 +1,4 @@
-import { openChat } from "./open-chat";
+import { openChat, type ChatNavigation } from "./open-chat";
 import { useSidebarComposer } from "./sidebar-host";
 import { TeamAvatar, TeamEditor, TeamMenu, TeamStop, useSidebarTeams, type TeamTile } from "./teams";
 import { TEAM, type Team } from "../shared/teams";
@@ -17,7 +17,7 @@ import { useBotGridDrag } from "./bot-grid-drag";
 import { BotShortcutHandlers, readFocusedAgentKey, subscribeToAgentFocus, type ShortcutTarget } from "./bot-shortcuts";
 import { Button, ModalDismiss, ModalText, Muted, Portrait, Status, row, useUiMetrics, type Theme } from "./ui";
 
-const lastChats = new Map<string, string>();
+const lastChats = new Map<string, string | null>();
 const chatKey = (hostId: string, workspaceId: string) => "personal-assistants:last-chat:" + JSON.stringify([hostId, workspaceId]);
 
 const BOT_COLUMN_GAP = 6;
@@ -287,7 +287,7 @@ function AcknowledgeBotResult({ botId, agentId, resultId, hostId, focused, call 
   return null;
 }
 
-export function AssistantSidebar({ theme, composerClient, host, subscriptionHostId, layout, openScreen, reviewScopes, shortcutsEnabled, onOpenPluginSettings }: PluginSidebarItemProps & {
+export function AssistantSidebar({ theme, composerClient, host, subscriptionHostId, layout, openScreen, navigation, reviewScopes, shortcutsEnabled, onOpenPluginSettings }: PluginSidebarItemProps & ChatNavigation & {
   reviewScopes?: ReadonlyMap<string, Pick<ReviewScope, "draftIds"> & Partial<Pick<ReviewScope, "botId">>>;
   shortcutsEnabled?: boolean;
   subscriptionHostId?: string;
@@ -414,7 +414,22 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
     }
   }, [chats, composerClient, focusedAgentKey, focusedComposer, host.id]);
 
-  async function preferredChat(bot: Bot, main: AgentRef, waiting: string[] = []) {
+  // Read the saved tab before a press, without overwriting a more recent focus.
+  useEffect(() => {
+    for (const group of chats) {
+      if (group.key.startsWith("state:") || group.items.length < 2) continue;
+      for (const ref of group.items) {
+        const key = chatKey(ref.hostId, group.key);
+        if (lastChats.has(key)) continue;
+        lastChats.set(key, null);
+        void readSidebarValue(key).then(id => {
+          if (id && lastChats.get(key) === null) lastChats.set(key, id);
+        }).catch(() => { if (lastChats.get(key) === null) lastChats.delete(key); });
+      }
+    }
+  }, [chats]);
+
+  function preferredChat(bot: Bot, main: AgentRef, waiting: string[] = []) {
     const workspace = chats.find(group => !group.key.startsWith("state:") &&
       group.items.some(ref => ref.hostId === main.hostId && ref.id === main.id));
     if (!workspace) return main;
@@ -431,7 +446,7 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
     if (current) return current;
     const ordered = tabs?.length ? tabs.map(tab => agents.find(ref => ref.id === tab.params.agentId)).filter(ref => !!ref) : agents;
     const key = chatKey(main.hostId, workspace.key);
-    const last = lastChats.get(key) ?? await readSidebarValue(key).catch(() => null);
+    const last = lastChats.get(key);
     const unread = (ref: AgentRef) => bot.unread && (bot.unread.agentId ?? main.id) === ref.id;
     return ordered.find(ref => ref.id === last) ??
       ordered.find(ref => waiting.includes(ref.id) || inState(ref, "choice") || (local && reviewScopes?.get(ref.id)?.draftIds.length) ||
@@ -454,8 +469,10 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
 
   function openTeam(id: string, serverId: string, main?: AgentRef) {
     const request = ++latestOpen.current;
+    const current = () => request === latestOpen.current;
+    if (main) openChat({ navigation, openScreen }, serverId, main.id, current);
     const result = teams.run({ op: "open", id }, serverId);
-    openChat(openScreen, serverId, main?.id ?? result.then(r => r?.main), () => request === latestOpen.current);
+    if (!main) openChat({ navigation, openScreen }, serverId, result.then(r => r?.main), current);
   }
 
   function openBot(bot: Bot) {
@@ -463,20 +480,18 @@ export function AssistantSidebar({ theme, composerClient, host, subscriptionHost
     if (isTeam(bot)) return openTeam(bot.id, bot.hostId, main);
     const request = ++latestOpen.current;
     const current = () => request === latestOpen.current;
+    const serverId = bot.hostId ?? host.id;
+    if (main) openChat({ navigation, openScreen }, serverId, preferredChat(bot, main).id, current);
     data.setError("");
     // Restore receipts even on a warm open. A late reply must never steal focus.
-    const restored = data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(result => {
-      if (result.agent && result.agent.id !== bot.agentId) void botList.refetch();
-      return result;
+    const restored = data.call({ op: "open", id: bot.id, hostId: bot.hostId }).then(({ agent, waitingAgentIds }) => {
+      if (agent && agent.id !== bot.agentId) void botList.refetch();
+      if (!main && agent && current()) return preferredChat(bot, agent, waitingAgentIds).id;
     }).catch(error => {
       if (current()) data.setError(data.label(error));
+      return undefined;
     });
-    async function resolve() {
-      if (main) return (await preferredChat(bot, main)).id;
-      const result = await restored;
-      if (result?.agent && current()) return (await preferredChat(bot, result.agent, result.waitingAgentIds)).id;
-    }
-    openChat(openScreen, bot.hostId ?? host.id, resolve(), current);
+    if (!main) openChat({ navigation, openScreen }, serverId, restored, current);
   }
 
   const moving = useRef(false);

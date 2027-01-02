@@ -612,6 +612,59 @@ function liveChat(id, metadata, hostId = "host") {
     metadata, labels: {}, ref: { ...opened, id, hostId, key: JSON.stringify([hostId, id]) } };
 }
 
+test("Bot and Team presses use native navigation in the click handler before maintenance", async () => {
+  setBots([{ ...fixture, agentId: "agent" }]);
+  cache.setQueryData(["teams", "host"], { teams: [{ id: "studio", name: "Studio", members: [], agentId: "main" }] });
+  sidebarAgents = [liveChat("agent", { "personal-assistants.bot-id": fixture.id }),
+    liveChat("main", { "personal-assistants.team": "studio" })];
+  const calls = [];
+  const owner = connectAssistantHost({
+    paseo: { hosts: { list: async () => ({ self: { serverId: "host" } }) } },
+    async rpc(contract, input) {
+      if (input.op === "open") calls.push(["restore", input.id]);
+      return contract.name === "teams" ? { main: "main" } : { agent: opened };
+    },
+  });
+  try {
+    await setImmediate();
+    renderSidebar({
+      navigation: { openAgent: ({ agentId, serverId }) => calls.push(["native", agentId, serverId]) },
+      openScreen: () => calls.push(["intermediate screen"]),
+    });
+    pressHandlers.get("Ally")();
+    assert.deepEqual(calls[0], ["native", "agent", "host"]);
+    const next = calls.length;
+    pressHandlers.get("teamLabel")();
+    assert.deepEqual(calls[next], ["native", "main", "host"]);
+    await setImmediate();
+    assert.deepEqual(calls.filter(([op]) => op !== "restore"),
+      [["native", "agent", "host"], ["native", "main", "host"]]);
+    assert.deepEqual(calls.filter(([op]) => op === "restore"), [["restore", fixture.id], ["restore", "studio"]]);
+  } finally { owner.disconnect(); }
+});
+
+test("a saved tab is ready before a native sidebar click without a storage read on press", async t => {
+  const metadata = { "personal-assistants.bot-id": fixture.id };
+  const main = { ...liveChat("agent", metadata), workspaceId: "saved-workspace" };
+  sidebarAgents = [main, { ...liveChat("saved", metadata), workspaceId: main.workspaceId }];
+  setBots([{ ...fixture, agentId: main.id }]);
+  let reads = 0;
+  mockBrowser(t, { localStorage: { getItem(key) {
+    if (key !== 'personal-assistants:last-chat:["host","saved-workspace"]') return null;
+    reads++;
+    return "saved";
+  } } });
+  const visits = [];
+  const view = mount(() => renderSidebar({ navigation: { openAgent: target => visits.push(target) } }));
+  await setImmediate();
+  assert.equal(reads, 1);
+  pressHandlers.get("Ally")();
+  assert.deepEqual(visits, [{ agentId: "saved", serverId: "host" }]);
+  assert.equal(reads, 1);
+  view.unmount();
+  await setImmediate();
+});
+
 test("a live Bot opens immediately while the host is still restoring receipts", async () => {
   setBots([{ ...fixture, agentId: "agent" }]);
   sidebarAgents = [liveChat("agent", { "personal-assistants.bot-id": fixture.id })];
